@@ -628,7 +628,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             swings = find_swings(four_hour_bars, left=3, right=3)
             channel = next((p for p in patterns if p["timeframe"] == "4h"
                             and p["kind"].endswith("_channel")), None)
-            if channel is not None and "stage" not in channel:
+            if channel is not None and channel.get("span_scoring_version") != 2:
                 patterns.remove(channel)
                 channel = None  # Refit geometry saved by the previous detector once.
             if channel is None:

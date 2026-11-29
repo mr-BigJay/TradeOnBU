@@ -116,11 +116,12 @@ def broad_channel(bars, swings, *, since=0, daily="unclear", allow_provisional=F
                     # Discount long spans whose evidence on either edge has gone stale.
                     # Use the most recent confirmed pivot on each side, including
                     # reactions occurring after the two slope-defining pivots.
-                    coverage = span if provisional else min(span, opposite_span)
+                    coverage = span if provisional else (span * opposite_span) ** .5
                     age = len(bars) - 1 - min(primary_touches[-1].index, touches[-1].index)
                     supported_span = coverage * coverage / (coverage + 2 * age)
                     reaction_count = min(len(_independent_touches(primary_touches)), len(touches))
-                    rank = (not provisional, supported_span * min(reaction_count, 4) / (1 + fit_penalty), coverage, span,
+                    quality = supported_span * min(reaction_count, 4) ** .5 / (1 + fit_penalty)
+                    rank = (not provisional, quality, coverage, span,
                             daily == ("bearish" if sign == 1 else "bullish"), len(touches))
                     if rank <= score:
                         continue
@@ -131,6 +132,7 @@ def broad_channel(bars, swings, *, since=0, daily="unclear", allow_provisional=F
                     stamp = bars[-1].time_ms+STEP
                     best = {side: edge(a,b,0), opposite: edge(touches[0],touches[-1],-sign*width),
                             "kind": "descending_channel" if sign == 1 else "ascending_channel",
+                            "span_scoring_version": 2,
                             "stage": "provisional" if provisional else "confirmed",
                             "band_half_width": min(tolerance, .12 * width),
                             "timeframe":"4h", "formed_ms":stamp, "as_of_ms":stamp, "position":"inside"}

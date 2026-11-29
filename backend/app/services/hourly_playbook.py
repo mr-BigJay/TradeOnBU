@@ -18,6 +18,7 @@ First address the closest relevant active channel or triangle boundary in market
 Use horizontal_zones (original role, break_ms, retest_ms and state) to follow a broken horizontal level across reviews. Describe the relevant break and later retest in Persian. Compare it with the nearest horizontal zone. Explain in Persian which is encountered first and why.
 For A consider an hourly sweep and reclaim at that edge; for C consider a closed break followed
 by a later retest of the same moving edge; for B identify the first opposing boundary before target.
+Before assigning watch slots compare feasible entries across grounded alternatives, using the best edge of each zone, structural invalidation of the specific hourly reaction plus volatility room, the first meaningful obstacle and costs. Prioritize opportunities that can reach net 1.5R. When all candidates fail, examine other documented levels and a different valid setup before returning observation-only branches. Never invent a setup or shorten a structural stop.
 These are alternatives conditional on price behavior. Do not force an entry or every branch.
 For a plan tied to a sloping edge name its timeframe, kind and side in expect_fa, and describe
 how the zone follows it. If reference stop and objective leave net RR below 1.5, identify
