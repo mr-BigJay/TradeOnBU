@@ -656,6 +656,16 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 "not a new entry veto or an independent reason to replace an active scenario. "
                 "If unavailable say so; do not infer missing history."
             )
+            from app.services.liquidation_heatmap import for_review
+            heatmap = await for_review(trigger, observed_ms, previous)
+            market_payload["liquidation_heatmap"] = heatmap
+            analyst_instructions += (
+                "\nIf liquidation_heatmap is available, compare nearby relatively strong price bins "
+                "with existing four-hour channel and support/resistance zones. Mention meaningful overlap "
+                "in Persian, with the source update time marked unknown. Use relative intensity only; "
+                "never infer dollar units, new flows, exact levels, or executed liquidations. "
+                "This is optional context, never an entry trigger, veto, or standalone invalidation."
+            )
             horizontal_zones = snapshot(previous, outlook_major_levels, candles_by_interval.get("1h", []), observed_ms)
             user_payload, analyst_payload_audit = build_analyst_payload(
                 market={**market_payload, "horizontal_zones": horizontal_zones, "previous_hourly_watch": ((previous or {}).get("analyst_summary") or {}).get("hourly_watch", {}), "market_scenario":scenario, "channel_swings_4h": channel_swings, "previous_review": prior_review, "chart_patterns": patterns, "ended_patterns": drawings["ended"], "recent_broken_drawings": broken_drawings},
@@ -752,6 +762,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 execution_feasibility=feasibility, market_scenario=scenario)
             if hourly_reaction.enabled():
                 structured["analyst_summary"]["hourly_watch"] = hourly_watch
+            structured["analyst_summary"]["liquidation_heatmap"] = heatmap
             structured["analyst_summary"]["long_term_context"] = long_term
             structured["analyst_summary"]["horizontal_zones"] = horizontal_zones
             structured["analyst_summary"]["market_scenario"] = scenario
