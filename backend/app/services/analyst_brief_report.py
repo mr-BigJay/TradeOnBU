@@ -298,7 +298,11 @@ def _scenario_lines(summary):
             mid = (plan["zone_low"] + plan["zone_high"]) / 2
             sign = 1 if plan["direction"] == "LONG" else -1
             risk, reward = sign*(mid-stop), sign*(target-mid)
-            if risk > 0 and reward > 0 and reward/risk < 1.5:
+            best = plan["zone_low"] if sign == 1 else plan["zone_high"]
+            best_risk, best_reward = sign*(best-stop), sign*(target-best)
+            if best_risk > 0 and 0 < best_reward < 1.5 * best_risk:
+                lines.append(f"فقط رصد؛ بهترین نسبت در کل ناحیه پیش از هزینه {best_reward/best_risk:.2f} است.")
+            elif risk > 0 and reward > 0 and reward/risk < 1.5:
                 lines.append(f"از وسط ناحیه، بازده به ریسک پیش از هزینه {reward/risk:.2f} است؛ "
                              "در این قیمت فقط تحت نظر است.")
     return lines

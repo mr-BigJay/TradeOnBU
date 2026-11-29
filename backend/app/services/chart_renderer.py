@@ -222,6 +222,23 @@ def render_ict_chart_png(
                     if clean[0].time_ms <= stamp <= clean[-1].time_ms:
                         idx = df.index.get_indexer([pd.to_datetime(stamp,unit="ms",utc=True)],method="nearest")[0]
                         ax.scatter(idx,anchor,color=color,s=12)
+        if pattern["kind"] in ("triangle", "rising_wedge", "falling_wedge") and interval in ("1h", "4h"):
+            step = 3_600_000 if interval == "1h" else 14_400_000
+            last_stamp = clean[-1].time_ms
+            upper, lower = pattern["upper"], pattern["lower"]
+            def projected(edge, stamp):
+                anchor, price = edge["anchors"][0]
+                return price + (stamp-anchor)*edge["slope"]
+            gap = projected(upper,last_stamp) - projected(lower,last_stamp)
+            convergence = (lower["slope"] - upper["slope"]) * step
+            horizon = 50 if interval == "1h" else 8
+            if gap > 0 and convergence > 0:
+                end = min(horizon, gap / convergence)
+                start = max(-last_x, min(0, (pattern["as_of_ms"]-last_stamp)/step))
+                for edge in (upper, lower):
+                    ax.plot([last_x+start,last_x+end],
+                            [projected(edge,last_stamp+start*step),projected(edge,last_stamp+end*step)],
+                            color=color, linestyle=":", linewidth=1)
         if pattern["kind"].endswith("_channel"):
             upper, lower = pattern["upper"], pattern["lower"]
             start = shared_start if shared_start is not None else max(upper["anchors"][0][0], lower["anchors"][0][0])
