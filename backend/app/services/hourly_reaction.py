@@ -110,20 +110,32 @@ async def review_close(slot, bars):
         summary = (run.structured or {})["analyst_summary"] if run else {}
         available = await strategy_settings(session)
         plans = {k:p for k,p in summary.get("hourly_watch",{}).items() if available.get(STRATEGIES[p["strategy"]])}
-        rows = (await session.execute(select(HourlyReaction, SimPosition.status).outerjoin(
-            SimPosition, SimPosition.public_id==HourlyReaction.position_id).where(
-            HourlyReaction.executed_plan.in_(list(plans))))).all()
-        outcomes = {row.executed_plan:status for row,status in rows}
-        recent = (await session.scalars(select(SimPosition).where(
-            SimPosition.extra["hourly_plan"].as_string().is_not(None)).order_by(SimPosition.id.desc()).limit(8))).all()
-        history = [{"key":p.extra["hourly_plan"], "status":p.status, "entry":p.fill_price,
-                    "stop":p.stop_loss,"target":p.take_profit,"close_reason":p.close_reason} for p in recent]
-        previous = await session.scalar(select(HourlyReaction).where(HourlyReaction.close_ms<slot)
-                                       .order_by(HourlyReaction.close_ms.desc()).limit(1))
+        filled_keys = set(await session.scalars(select(
+            SimPosition.extra["hourly_plan"].as_string()
+        ).where(
+            SimPosition.extra["hourly_plan"].as_string().in_(plans),
+            SimPosition.fill_price.is_not(None),
+        )))
+        plans = {key: plan for key, plan in plans.items() if key not in filled_keys}
+        if not plans:
+            if run is None:
+                reason, explanation = "no_reference_run", "تحلیل مرجع برای این ساعت پیدا نشد."
+            elif not summary.get("hourly_watch"):
+                reason, explanation = "empty_watch", "تحلیل مرجع پلن ساعتی ندارد."
+            elif filled_keys:
+                reason, explanation = "already_filled", "برای همهٔ پلن‌های فعال پوزیشن ثبت شده است."
+            else:
+                reason, explanation = "strategies_disabled", "استراتژی پلن‌های این تحلیل غیرفعال است."
+            row = await session.get(HourlyReaction, slot)
+            row.run_id = run.id if run else None
+            row.status = "wait"
+            row.detail = {"action": "WAIT", "execution_reason": reason, "reason_fa": explanation}
+            await session.commit()
+            return
+
         paper = await get_or_create_settings(session)
         payload = dict(hour_close_ms=slot, hourly_candles=[serialize_candle(b) for b in bars],
-                       scenario=summary.get("market_scenario"), watch=plans, outcomes=outcomes, recent_positions=history,
-                       previous_review=previous.detail if previous else None,
+                       scenario=summary.get("market_scenario"), watch=plans,
                        fees=dict(taker=paper.taker_fee_rate,slippage_bps=paper.slippage_bps))
         patterns = summary.get("chart_patterns") or []
         payload["pattern_edges_at_close"] = [
@@ -144,7 +156,7 @@ async def review_close(slot, bars):
             row.status = "wait"
         elif action == "ENTER":
             key = decision.get("plan_key")
-            if not isinstance(key,str) or key not in plans or key in outcomes:
+            if not isinstance(key,str) or key not in plans:
                 raise ValueError("unknown_or_consumed_plan")
             plan = plans[key]
             paper = await get_or_create_settings(session)
