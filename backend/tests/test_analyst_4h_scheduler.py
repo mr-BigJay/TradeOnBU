@@ -118,3 +118,17 @@ async def test_transient_market_fetch_gets_one_retry(session, monkeypatch):
     session.add(failed())
     await session.commit()
     assert not await scheduler.should_run_scheduled(session)
+
+
+def test_token_budget_recovery_requires_scheduled_failed_output_limit():
+    from types import SimpleNamespace
+    from app.services.multi_setup_analyst import exhausted_scheduled_review
+    meta = {"incomplete_reason": "max_output_tokens"}
+    run = SimpleNamespace(trigger="scheduled", status="failed", error_code="response_incomplete",
+                          structured={"_artifacts": {"inference": {"response_metadata": meta}}})
+    assert exhausted_scheduled_review(run)
+    run.trigger = "manual"
+    assert not exhausted_scheduled_review(run)
+    run.trigger = "scheduled"
+    meta["incomplete_reason"] = "content_filter"
+    assert not exhausted_scheduled_review(run)

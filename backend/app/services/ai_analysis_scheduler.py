@@ -336,9 +336,9 @@ async def should_run_scheduled(session: AsyncSession) -> bool:
         if not review:
             return run.error_code in ("market_fetch_failed", "stale_live_price") or (
                 run.error_code == "analysis_error" and str(run.error_detail).startswith("invalid_or_stale_"))
-        from app.services.multi_setup_analyst import review_allowed
+        from app.services.multi_setup_analyst import exhausted_scheduled_review, review_allowed
         allowed, _ = await review_allowed(session, now)
-        return allowed and review.get("retryable") is True
+        return allowed and (review.get("retryable") is True or exhausted_scheduled_review(run))
     if cfg.next_run_at is None:
         return True
     from app.services.verified_trade_plan import enabled
