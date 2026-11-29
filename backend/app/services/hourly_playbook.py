@@ -25,7 +25,9 @@ the branch as watch-only in expect_fa. Do not adjust either level just to pass t
 Anchor stops beyond the observed structural swing with room for ordinary hourly volatility. Use the next meaningful structural destination. Never compress distances to manufacture RR. These are watch zones for hourly AI market execution. No 5m/15m confirmation or resting order.
 """
 READ_PROMPT = """Review the latest CLOSED hourly BTC candle against ONLY the supplied pre-existing
-plans, their expected reaction, previous review and paper outcomes. No new market analysis.
+plans and their expected reaction. Every key in watch is unfilled according to the execution ledger.
+Never infer consumption from earlier price reactions, another plan, or narrative text.
+Reconstruct break/retest chronology from the supplied closed candles and dated zone evidence. No new market analysis.
 YOU judge zone interaction (including wick and reclaim), strategy-specific reaction,
 branch prerequisites, structural stop, remaining room to target and net RR >=1.5 with costs.
 Use horizontal_zones to distinguish intact, broken and subsequently retested horizontal levels. A zone state is evidence; you still judge the expected reaction. Use pattern_edges_at_close for the hourly value of any named moving boundary, and major_zones
