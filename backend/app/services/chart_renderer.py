@@ -182,20 +182,28 @@ def render_ict_chart_png(
 
     zones = overlays.get("major_zones") or []
     for role, color in (("support","#34d399"), ("resistance","#fb7185")):
-        for zone in [z for z in zones if z.get("role")==role][:2]:
+        for zone in [z for z in zones if z.get("role")==role][:4 if interval == "4h" else 2]:
             lo, hi = zone["low"], zone["high"]
-            ax.axhspan(lo, hi, color=color, alpha=.16, zorder=0,
-                       label=f"{zone['timeframe']} {role} {_format_price(lo)}–{_format_price(hi)}")
+            label = f"{zone['timeframe']} {role} {_format_price(lo)}–{_format_price(hi)}"
+            if interval == "4h" and zone.get("time_ms") is not None:
+                first = df.index.searchsorted(pd.to_datetime(zone["time_ms"], unit="ms", utc=True))
+                if first <= last_x:
+                    ax.fill_between([first, last_x + 8], lo, hi, color=color, alpha=.25, label=label)
+            else:
+                ax.axhspan(lo, hi, color=color, alpha=.16, zorder=0, label=label)
 
     pattern_count = 0
     colors = ("#22d3ee", "#fb923c", "#c084fc", "#a3e635", "#f472b6", "#60a5fa", "#fde047", "#34d399")
     for pattern in overlays.get("chart_patterns") or []:
         color = colors[pattern_count % len(colors)]
+        shared_start = None
+        if interval == "4h" and pattern["kind"].endswith("_channel"):
+            shared_start = min(pattern[k]["anchors"][0][0] for k in ("upper", "lower"))
         for side in ("upper", "lower"):
             edge = pattern[side]
             start, price = edge["anchors"][0]
             points = [(i, price+(bar.time_ms-start)*edge["slope"]) for i,bar in enumerate(clean)
-                      if start <= bar.time_ms <= pattern["as_of_ms"]]
+                      if (shared_start if shared_start is not None else start) <= bar.time_ms <= pattern["as_of_ms"]]
             if len(points) >= 2:
                 xs, ys = zip(*points)
                 label = f"{pattern['timeframe']} {pattern['kind'].replace('_',' ')}" if side == "upper" else None
@@ -208,7 +216,7 @@ def render_ict_chart_png(
                         ax.scatter(idx,anchor,color=color,s=12)
         if pattern["kind"].endswith("_channel"):
             upper, lower = pattern["upper"], pattern["lower"]
-            start = max(upper["anchors"][0][0], lower["anchors"][0][0])
+            start = shared_start if shared_start is not None else max(upper["anchors"][0][0], lower["anchors"][0][0])
             midpoints = []
             for i, bar in enumerate(clean):
                 if start <= bar.time_ms <= pattern["as_of_ms"]:
@@ -386,17 +394,17 @@ def render_ict_chart_png(
     subtitle = f"{structure_line} · Live {_format_price(live_price)} · {ts_label} · PAPER ONLY"
     fig.suptitle(title, color="#f1f5f9", fontsize=12, fontweight="bold", y=0.98)
     ax.set_title(subtitle, color="#94a3b8", fontsize=9, pad=8)
-    if interval == "1h":
+    if interval in ("1h", "4h"):
         # Keep the 320 + 50 time window independent of the PNG aspect ratio.
         for chart_axis in axes:
             chart_axis.set_position([0.07, 0.08, 0.91, 0.82])
-        ax.set_xlim(-0.5, len(df) - 1 + 50.5)
+        ax.set_xlim(-0.5, len(df) - 1 + (50.5 if interval == "1h" else 8.5))
         bottom, top = ax.get_ylim()
         margin = (top - bottom) * 0.08
         ax.set_ylim(bottom - margin, top + margin)
     apply_candle_time_axis(ax, df.index)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=CHART_DPI, facecolor=fig.get_facecolor(), bbox_inches=None if interval == "1h" else "tight")
+    fig.savefig(output_path, dpi=CHART_DPI, facecolor=fig.get_facecolor(), bbox_inches=None if interval in ("1h", "4h") else "tight")
     plt.close(fig)
     logger.info("Chart saved run chart %s", output_path.name)
