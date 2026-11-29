@@ -8,18 +8,18 @@ from app.services import ai_ict_analysis as ai
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [False, True])
-async def test_overview_is_separate_from_entry_chart_and_report(tmp_path, monkeypatch, failure):
+async def test_overview_and_entry_share_album_before_report(tmp_path, monkeypatch, failure):
     photos = []
     notifier = Mock(enabled=True, send_ai_report=AsyncMock(return_value=3))
 
-    async def send(path, caption):
-        assert path.is_file()
-        photos.append(path.name)
-        if failure and len(photos) == 2:
+    async def send(entry, overview, caption):
+        assert entry.is_file() and overview.is_file()
+        photos.extend([entry.name, overview.name])
+        if failure:
             raise RuntimeError("upload failed")
-        return len(photos)
+        return 1, 2
 
-    notifier.send_photo_file = send
+    notifier.send_chart_album = send
     monkeypatch.setattr(ai, "TelegramNotifier", lambda: notifier)
 
     def render(**kwargs):
@@ -37,6 +37,7 @@ async def test_overview_is_separate_from_entry_chart_and_report(tmp_path, monkey
     await ai._deliver_ai_telegram(draft=draft, symbol="BTCUSDT", live=100,
         chart_path=entry, analyzed_at=datetime.now(timezone.utc), four_hour_bars=list(range(250)))
     assert photos == ["entry.png", "BTCUSDT-4h.png"]
+    notifier.send_photo_file.assert_not_called()
     notifier.send_ai_report.assert_awaited_once_with("report")
     meta = draft.structured["_artifacts"]["telegram"]
     assert meta.get("overview_photo_message_id") == (None if failure else 2)

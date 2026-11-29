@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +160,19 @@ class TelegramNotifier:
         except Exception:
             logger.exception("Telegram sendPhoto failed")
             return None
+
+    async def send_chart_album(self, entry: Path, overview: Path, caption: str) -> tuple[int, int]:
+        media = [{"type": "photo", "media": "attach://entry", "caption": caption},
+                 {"type": "photo", "media": "attach://overview", "caption": "نمای کلی چهارساعته"}]
+        url = f"https://api.telegram.org/bot{self.settings.telegram_bot_token}/sendMediaGroup"
+        response = await self._post_with_retries(url, data={
+            "chat_id": self.settings.telegram_chat_id, "media": json.dumps(media, ensure_ascii=False)
+        }, files={key: (path.name, path.read_bytes(), "image/png")
+                  for key, path in (("entry", entry), ("overview", overview))})
+        if response is None or response.status_code >= 400:
+            raise RuntimeError("send_media_group_failed")
+        first, second = response.json()["result"]
+        return first["message_id"], second["message_id"]
 
     async def send_ai_report(self, text: str) -> int | None:
         """Plain text — AI Persian reports may contain Markdown-special characters."""

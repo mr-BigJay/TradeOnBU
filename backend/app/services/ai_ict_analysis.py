@@ -280,17 +280,6 @@ async def _deliver_ai_telegram(
         )
     telegram_meta: dict[str, Any] = {"delivery_mode": "full_text"}
 
-    if chart_path is not None:
-        try:
-            if chart_path.is_file():
-                photo_id = await notifier.send_photo_file(chart_path, caption)
-                draft.telegram_photo_sent = photo_id is not None
-                telegram_meta["photo_message_id"] = photo_id
-                if photo_id is None:
-                    telegram_meta["photo_error"] = "send_photo_failed"
-        except Exception as exc:
-            telegram_meta["photo_error"] = str(exc)[:500]
-
     if four_hour_bars and draft.structured.get("analyst_summary"):
         try:
             summary = draft.structured["analyst_summary"]
@@ -308,12 +297,28 @@ async def _deliver_ai_telegram(
                     candles=four_hour_bars[-240:], overlays=overview, live_price=live,
                     decision="MARKET OVERVIEW", trade_levels=None, analyzed_at=analyzed_at,
                 )
-                overview_id = await notifier.send_photo_file(path, f"{symbol} | نمای کلی چهارساعته")
+                if chart_path is not None and chart_path.is_file():
+                    entry_id, overview_id = await notifier.send_chart_album(chart_path, path, caption)
+                    draft.telegram_photo_sent = True
+                    telegram_meta["photo_message_id"] = entry_id
+                else:
+                    overview_id = await notifier.send_photo_file(path, f"{symbol} | نمای کلی چهارساعته")
             telegram_meta["overview_photo_message_id"] = overview_id
             if overview_id is None:
                 telegram_meta["overview_photo_error"] = "send_photo_failed"
         except Exception as exc:
             telegram_meta["overview_photo_error"] = str(exc)[:500]
+
+    elif chart_path is not None:
+        try:
+            if chart_path.is_file():
+                photo_id = await notifier.send_photo_file(chart_path, caption)
+                draft.telegram_photo_sent = photo_id is not None
+                telegram_meta["photo_message_id"] = photo_id
+                if photo_id is None:
+                    telegram_meta["photo_error"] = "send_photo_failed"
+        except Exception as exc:
+            telegram_meta["photo_error"] = str(exc)[:500]
 
     # A photo caption is limited to 1024 UTF-16 units. Always deliver the full
     # four-hour outlook as a separate text message, even when the chart succeeds.
@@ -330,7 +335,7 @@ async def _deliver_ai_telegram(
 
     draft.telegram_sent = draft.telegram_photo_sent or bool(telegram_meta.get("overview_photo_message_id")) or bool(telegram_meta.get("full_text_sent"))
     if draft.telegram_photo_sent:
-        telegram_meta["delivery_mode"] = "photo_plus_full_text"
+        telegram_meta["delivery_mode"] = "album_plus_full_text" if telegram_meta.get("overview_photo_message_id") else "photo_plus_full_text"
 
     draft.structured = _merge_artifacts(draft.structured, {"telegram": telegram_meta})
 
