@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from sqlalchemy import select
@@ -241,6 +242,7 @@ async def _deliver_ai_telegram(
     live: float,
     chart_path: Path | None,
     analyzed_at: datetime,
+    four_hour_bars=None,
 ) -> None:
     if not draft.report_fa:
         return
@@ -289,6 +291,30 @@ async def _deliver_ai_telegram(
         except Exception as exc:
             telegram_meta["photo_error"] = str(exc)[:500]
 
+    if four_hour_bars and draft.structured.get("analyst_summary"):
+        try:
+            summary = draft.structured["analyst_summary"]
+            overview = {
+                "major_zones": [z for z in summary.get("outlook_major_levels") or []
+                                if z.get("timeframe") == "4h"],
+                "chart_patterns": [p for p in summary.get("chart_patterns") or []
+                                   if p.get("timeframe") == "4h"],
+                "market_scenario": summary.get("market_scenario") or {},
+            }
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / "BTCUSDT-4h.png"
+                await asyncio.to_thread(
+                    render_ict_chart_png, output_path=path, symbol=symbol, interval="4h",
+                    candles=four_hour_bars[-240:], overlays=overview, live_price=live,
+                    decision="MARKET OVERVIEW", trade_levels=None, analyzed_at=analyzed_at,
+                )
+                overview_id = await notifier.send_photo_file(path, f"{symbol} | نمای کلی چهارساعته")
+            telegram_meta["overview_photo_message_id"] = overview_id
+            if overview_id is None:
+                telegram_meta["overview_photo_error"] = "send_photo_failed"
+        except Exception as exc:
+            telegram_meta["overview_photo_error"] = str(exc)[:500]
+
     # A photo caption is limited to 1024 UTF-16 units. Always deliver the full
     # four-hour outlook as a separate text message, even when the chart succeeds.
     try:
@@ -302,7 +328,7 @@ async def _deliver_ai_telegram(
     except Exception as exc:
         telegram_meta["text_error"] = str(exc)[:500]
 
-    draft.telegram_sent = draft.telegram_photo_sent or bool(telegram_meta.get("full_text_sent"))
+    draft.telegram_sent = draft.telegram_photo_sent or bool(telegram_meta.get("overview_photo_message_id")) or bool(telegram_meta.get("full_text_sent"))
     if draft.telegram_photo_sent:
         telegram_meta["delivery_mode"] = "photo_plus_full_text"
 
@@ -865,6 +891,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 live=live,
                 chart_path=chart_path,
                 analyzed_at=analyzed_at,
+                four_hour_bars=four_hour_bars if analyst_mode else None,
             )
         except Exception as exc:
             draft.structured = _merge_artifacts(

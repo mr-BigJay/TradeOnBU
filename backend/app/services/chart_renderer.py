@@ -127,7 +127,7 @@ def render_ict_chart_png(
     analyzed_at: datetime,
 ) -> None:
     """Render candlestick PNG with ICT overlays and optional trade levels."""
-    clean = _sanitize_candles(candles, limit=320 if interval == "1h" else 120)
+    clean = _sanitize_candles(candles, limit={"1h": 320, "4h": 240}.get(interval, 120))
     df = _candles_to_df(clean)
     overlays = overlays or {}
     decision_u = (decision or "NO_TRADE").upper()
@@ -163,7 +163,7 @@ def render_ict_chart_png(
         type="candle",
         style=style,
         volume=False,
-        figsize=(16, 9) if interval == "1h" else (CHART_WIDTH, CHART_HEIGHT),
+        figsize=(16, 9) if interval in ("1h", "4h") else (CHART_WIDTH, CHART_HEIGHT),
         returnfig=True,
         addplot=addplots if addplots else None,
         datetime_format="%m-%d %H:%M",
