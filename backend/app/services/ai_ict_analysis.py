@@ -481,9 +481,11 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
         from app.services.market_data import MarketDataService
 
         market_svc = MarketDataService(settings)
+        from app.services import multi_setup_analyst as analyst
+        channel_history = [] if analyst.enabled() else None
         hourly_chart = []
         market_payload, live, candles_by_interval = await build_raw_market_payload(
-            symbol, settings, market=market_svc, hourly_chart=hourly_chart
+            symbol, settings, market=market_svc, hourly_chart=hourly_chart, channel_history=channel_history
         )
         from app.services import verified_trade_plan as verified
         from app.services import multi_setup_analyst as analyst
@@ -620,23 +622,26 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             drawings = update_drawings(previous, triangles, candles_by_interval, observed_ms)
             patterns = drawings["active"]
             from app.services.ict_structure import find_swings
-            four_hour_bars = [bar for bar in candles_by_interval.get("4h", [])
+            four_hour_bars = [bar for bar in (channel_history or candles_by_interval.get("4h", []))
                               if bar.time_ms + 14_400_000 <= observed_ms]
             from app.services.market_scenario import broad_channel, channel_cutoff, channel_triangle, review as review_scenario
             swings = find_swings(four_hour_bars, left=3, right=3)
             channel = next((p for p in patterns if p["timeframe"] == "4h"
                             and p["kind"].endswith("_channel")), None)
+            if channel is not None and "stage" not in channel:
+                patterns.remove(channel)
+                channel = None  # Refit geometry saved by the previous detector once.
             if channel is None:
                 from app.services.daily_outlook_data import aggregate_complete
                 from app.services.verified_trade_plan import trend
                 daily = trend(aggregate_complete(four_hour_bars, days=1, now_ms=observed_ms))
-                candidate = broad_channel(four_hour_bars, swings, since=channel_cutoff(drawings), daily=daily)
+                candidate = broad_channel(four_hour_bars, swings, since=channel_cutoff(drawings), daily=daily, allow_provisional=True)
                 if candidate:
                     cutoff = drawings["replacement_after"].get("4h:"+candidate["kind"], 0)
                     if max(candidate[k]["anchors"][-1][0] for k in ("upper","lower")) > cutoff:
                         channel = candidate
                         patterns.append(channel)
-            if channel and not any(p["kind"]=="triangle" and p["timeframe"]=="4h" for p in patterns):
+            if channel and channel.get("stage") != "provisional" and not any(p["kind"]=="triangle" and p["timeframe"]=="4h" for p in patterns):
                 triangle = channel_triangle(channel, four_hour_bars, swings,
                                             drawings["replacement_after"].get("4h:triangle",0))
                 if triangle:
@@ -646,7 +651,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             for item in patterns:
                 if item["timeframe"] == "4h" and item["kind"].endswith("_channel"):
                     hourly_break_watch(item, candles_by_interval.get("1h", []), observed_ms)
-            scenario = review_scenario(previous, four_hour_bars, swings, channel, observed_ms)
+            scenario = review_scenario(previous, four_hour_bars, swings, channel if channel and channel.get("stage") != "provisional" else None, observed_ms)
             from app.services.analyst_events import enrich
             scenario["event"] = await enrich(scenario["event"], observed_ms)
             if len(four_hour_bars) >= 16 and scenario["event"]["status"] != "pause":
@@ -677,6 +682,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                     "Use short Persian sentences and omit repeated explanations. Keep all required fields."
                 )
             horizontal_zones = snapshot(previous, outlook_major_levels, candles_by_interval.get("1h", []), observed_ms)
+            analyst_instructions += "\nProvisional channel edge bands can seed hourly watches. Require the strategy reaction for entry; proximity alone is insufficient."
             user_payload, analyst_payload_audit = build_analyst_payload(
                 market={**market_payload, "horizontal_zones": horizontal_zones, "previous_hourly_watch": ((previous or {}).get("analyst_summary") or {}).get("hourly_watch", {}), "market_scenario":scenario, "channel_swings_4h": channel_swings, "previous_review": prior_review, "chart_patterns": patterns, "ended_patterns": drawings["ended"], "recent_broken_drawings": broken_drawings},
                 evidence_catalog=evidence,
@@ -757,12 +763,6 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             if cutoff:
                 drawings["replacement_after"]["4h:descending_channel"] = cutoff
                 drawings["replacement_after"]["4h:ascending_channel"] = cutoff
-            candidates = [p for p in drawings["active"]
-                          if p["timeframe"] == "4h" and p["kind"].endswith("_channel")]
-            if channel is None:
-                channel = next((p for p in candidates if min(p[k]["anchors"][0][0] for k in ("upper","lower")) >= cutoff
-                                and max(p[k]["anchors"][1][0]-p[k]["anchors"][0][0] for k in ("upper","lower"))
-                                >= 24*14_400_000), None)
             drawings["active"] = ([channel] if channel else []) + [
                 p for p in drawings["active"] if not (p["timeframe"]=="4h" and p["kind"].endswith("_channel"))]
             hourly_watch = hourly_playbook.watch_plans(structured.get("hourly_watch"), candles_by_interval)

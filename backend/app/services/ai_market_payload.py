@@ -90,6 +90,7 @@ async def build_raw_market_payload(
     settings: Settings | None = None,
     *,
     market: MarketDataService | None = None,
+    channel_history: list[Candle] | None = None,
     hourly_chart: list[Candle] | None = None,
 ) -> tuple[dict[str, Any], float, dict[str, list[Candle]]]:
     settings = settings or get_effective_settings()
@@ -109,6 +110,8 @@ async def build_raw_market_payload(
         limit = limits[interval]
         try:
             requested = limit + 1 if interval == "4h" else limit
+            if interval == "4h" and channel_history is not None:
+                requested = max(requested, 481)
             if interval == "1h" and hourly_chart is not None:
                 requested = max(limit, 320) + 1  # allow for the forming candle
             bundle = await market.fetch_kline_bundle(symbol, interval, requested)
@@ -117,6 +120,8 @@ async def build_raw_market_payload(
 
         if interval == "1h" and hourly_chart is not None:
             hourly_chart[:] = bundle.closed[-320:]
+        if interval == "4h" and channel_history is not None and bundle.data_complete:
+            channel_history[:] = bundle.closed[-480:]
         closed = bundle.closed[-limit:]
         candles_by_interval[interval] = closed
         complete = bundle.data_complete and len(closed) >= MIN_CANDLES
