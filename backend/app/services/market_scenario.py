@@ -46,12 +46,22 @@ def _formation_penalty(exits, volatility):
     return deepest / volatility + max(0, longest - 1)
 
 
-def broad_channel(bars, swings, *, since=0, daily="unclear"):
+def _independent_touches(points):
+    separated = []
+    for point in points:
+        if not separated or point.index - separated[-1].index >= 6:
+            separated.append(point)
+    return separated
+
+
+def broad_channel(bars, swings, *, since=0, daily="unclear", allow_provisional=False):
     """Fit parallel boundaries using separated, confirmed reactions on both sides."""
     volatility = atr(bars)
     tolerance = volatility * .5
     if not tolerance:
         return None
+    local_atr = {bar.time_ms: atr(bars[max(0, i-14):i+1]) or bar.high-bar.low
+                 for i, bar in enumerate(bars)}
     best, score = None, ()
     for side, kind, sign in (("upper", "HIGH", 1), ("lower", "LOW", -1)):
         points = [p for p in swings if p.kind == kind and p.time_ms >= since]
@@ -64,7 +74,7 @@ def broad_channel(bars, swings, *, since=0, daily="unclear"):
                 def line(t):
                     return a.price + slope*(t-a.time_ms)
                 others = [p for p in swings if p.kind != kind and p.index >= a.index]
-                if len(others) < 2:
+                if not others:
                     continue
                 primary_touches = [p for p in points if p.index >= a.index
                                    and abs(line(p.time_ms) - p.price) <= tolerance]
@@ -73,19 +83,23 @@ def broad_channel(bars, swings, *, since=0, daily="unclear"):
                 for width in distances:
                     if width <= 2*tolerance:
                         break
-                    touches = [p for p in others if abs(sign*(line(p.time_ms)-p.price)-width) <= tolerance]
+                    touches = _independent_touches(p for p in others
+                                                   if abs(sign*(line(p.time_ms)-p.price)-width)
+                                                   <= min(.5 * local_atr[bars[p.index].time_ms], .12 * width))
                     opposite_span = touches[-1].index - touches[0].index
-                    if opposite_span < 6:
+                    provisional = opposite_span < 6
+                    if provisional and not allow_provisional:
                         continue
                     # Earlier closes describe the fit. Only after both edges
                     # have two separated anchors can a close invalidate it.
-                    second_touch = next(p for p in touches if p.index >= touches[0].index + 6)
+                    second_touch = next((p for p in touches if p.index >= touches[0].index + 6), touches[0])
                     established = max(b.index, second_touch.index)
                     def signed_exit(c):
                         distance = sign * (line(c.time_ms + STEP) - c.close)
-                        if distance < -tolerance:
-                            return distance + tolerance
-                        return max(0., distance - width - tolerance)
+                        band = min(.5 * local_atr[c.time_ms], .12 * width)
+                        if distance < -band:
+                            return distance + band
+                        return max(0., distance - width - band)
 
                     formation = bars[a.index:established]
                     if any(signed_exit(c) for c in bars[established:]):
@@ -93,14 +107,20 @@ def broad_channel(bars, swings, *, since=0, daily="unclear"):
                     exits = [signed_exit(c) for c in formation]
                     if sum(bool(depth) for depth in exits) * 10 > len(formation):
                         continue
-                    fit_penalty = _formation_penalty(exits, volatility)
+                    normalized = [depth / max(local_atr[c.time_ms], 1e-12)
+                                  for c, depth in zip(formation, exits)]
+                    if any(x*y > 0 and min(abs(x), abs(y)) >= .5
+                           for x, y in zip(normalized, normalized[1:])):
+                        continue
+                    fit_penalty = _formation_penalty(normalized, 1.)
                     # Discount long spans whose evidence on either edge has gone stale.
                     # Use the most recent confirmed pivot on each side, including
                     # reactions occurring after the two slope-defining pivots.
-                    coverage = min(span, opposite_span)
+                    coverage = span if provisional else min(span, opposite_span)
                     age = len(bars) - 1 - min(primary_touches[-1].index, touches[-1].index)
                     supported_span = coverage * coverage / (coverage + 2 * age)
-                    rank = (supported_span / (1 + fit_penalty), coverage, span,
+                    reaction_count = min(len(_independent_touches(primary_touches)), len(touches))
+                    rank = (not provisional, supported_span * min(reaction_count, 4) / (1 + fit_penalty), coverage, span,
                             daily == ("bearish" if sign == 1 else "bullish"), len(touches))
                     if rank <= score:
                         continue
@@ -111,6 +131,8 @@ def broad_channel(bars, swings, *, since=0, daily="unclear"):
                     stamp = bars[-1].time_ms+STEP
                     best = {side: edge(a,b,0), opposite: edge(touches[0],touches[-1],-sign*width),
                             "kind": "descending_channel" if sign == 1 else "ascending_channel",
+                            "stage": "provisional" if provisional else "confirmed",
+                            "band_half_width": min(tolerance, .12 * width),
                             "timeframe":"4h", "formed_ms":stamp, "as_of_ms":stamp, "position":"inside"}
                     score = rank
     return best
@@ -193,6 +215,8 @@ def review(previous, bars, swings, channel, now_ms):
 
 def hourly_break_watch(channel, hourly, now_ms):
     """Compare only hourly closes after the most recent closed four-hour bar."""
+    if channel.get("pending_exit"):
+        return
     channel.pop("break_status", None)
     for bar in reversed(hourly):
         stamp = bar.time_ms + STEP // 4
@@ -203,7 +227,7 @@ def hourly_break_watch(channel, hourly, now_ms):
         for side, sign in (("upper", 1), ("lower", -1)):
             edge = channel[side]
             t, price = edge["anchors"][0]
-            if sign * (bar.close - price - (stamp-t)*edge["slope"]) > 0:
+            if sign * (bar.close - price - (stamp-t)*edge["slope"]) > channel.get("band_half_width", 0):
                 channel["break_status"] = "1h outside " + side + ", awaiting 4h close"
         break
 

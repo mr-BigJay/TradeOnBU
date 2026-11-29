@@ -102,3 +102,16 @@ def test_deep_close_favors_outer_channel_but_wick_keeps_inner_channel():
     assert broad_channel(bars, swings)["upper"]["price"] == 300-len(bars)
     bars[i] = Candle(290-i, 315-i, 289-i, 314-i, i*STEP)
     assert broad_channel(bars, swings)["upper"]["price"] == 320-len(bars)
+
+
+def test_early_band_precedes_independent_confirmation():
+    bars = [Candle(290-i/2, 292-i/2, 288-i/2, 290-i/2, i*STEP) for i in range(64)]
+    pivots = [SimpleNamespace(kind=k, index=i, time_ms=i*STEP,
+                              price=(300 if k == "HIGH" else 280)-i/2)
+              for i, k in [(1,"HIGH"), (8,"LOW"), (30,"HIGH"), (50,"LOW")]]
+    early = broad_channel(bars[:40], pivots[:3], allow_provisional=True)
+    assert early["stage"] == "provisional"
+    assert 0 < early["band_half_width"] <= 2.4
+    confirmed = broad_channel(bars[:55], pivots, allow_provisional=True)
+    assert confirmed["stage"] == "confirmed"
+    assert early["upper"]["anchors"] == confirmed["upper"]["anchors"]

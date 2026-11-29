@@ -51,16 +51,38 @@ def update_drawings(previous, proposals, series, now_ms):
     closed = {tf:[b for b in series.get(tf,[]) if b.time_ms+step<=now_ms] for tf,step in STEPS.items()}
     tolerance = {tf:.2*atr(bars) for tf,bars in closed.items()}
     for item in old.get("active",[]):
+        if item.get("stage") == "provisional":
+            continue  # Fit again with newly confirmed pivots.
         tf = item["timeframe"]
         if not _broad_enough(item["kind"], tf, item["upper"], item["lower"]):
             continue
         pattern = {**item, "upper":dict(item["upper"]), "lower":dict(item["lower"])}
-        for bar in closed[tf]:
+        for index, bar in enumerate(closed[tf]):
             stamp = bar.time_ms+STEPS[tf]
             if stamp<=pattern["as_of_ms"]:
                 continue
             pattern.pop("break_status", None)  # Superseded by a closed source candle.
-            pos = _position(pattern,bar,STEPS[tf],tolerance[tf])
+            band = tolerance[tf]
+            zoned = "band_half_width" in pattern
+            if zoned:
+                volatility = atr(closed[tf][max(0,index-14):index+1])
+                width = _price(pattern["upper"],stamp) - _price(pattern["lower"],stamp)
+                band = min(.5 * volatility, .12 * width) if volatility else pattern["band_half_width"]
+                pattern["band_half_width"] = band
+            pos = _position(pattern,bar,STEPS[tf],band)
+            previous_exit = pattern.pop("pending_exit", None)
+            if zoned and pos in ("above", "below"):
+                side = "upper" if pos == "above" else "lower"
+                depth = abs(bar.close - _price(pattern[side],stamp))
+                if previous_exit != pos and depth < band + volatility:
+                    pattern["pending_exit"] = pos
+                    pattern["break_status"] = "4h outside " + side + ", awaiting confirmation"
+                    pos = "near_" + side
+            elif zoned and pos == "inside":
+                if bar.high >= _price(pattern["upper"],stamp)-band:
+                    pos = "near_upper"
+                elif bar.low <= _price(pattern["lower"],stamp)+band:
+                    pos = "near_lower"
             pattern.update(position=pos,as_of_ms=stamp)
             for side in ("upper","lower"):
                 pattern[side]["price"] = _price(pattern[side],stamp)

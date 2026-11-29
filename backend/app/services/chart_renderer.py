@@ -209,7 +209,15 @@ def render_ict_chart_png(
                 label = f"{pattern['timeframe']} {pattern['kind'].replace('_',' ')}" if side == "upper" else None
                 if label and pattern.get("break_status"):
                     label += " · " + pattern["break_status"]
-                ax.plot(xs, ys, color=color, linewidth=1.1, label=label)
+                provisional = pattern.get("stage") == "provisional"
+                if provisional and label:
+                    label += " (provisional)"
+                band = pattern.get("band_half_width", 0)
+                if band:
+                    ax.fill_between(xs, [y-band for y in ys], [y+band for y in ys],
+                                    color=color, alpha=.18)
+                ax.plot(xs, ys, color=color, linewidth=1.1, label=label,
+                        linestyle=":" if provisional else "-")
                 for stamp, anchor in edge["anchors"]:
                     if clean[0].time_ms <= stamp <= clean[-1].time_ms:
                         idx = df.index.get_indexer([pd.to_datetime(stamp,unit="ms",utc=True)],method="nearest")[0]
