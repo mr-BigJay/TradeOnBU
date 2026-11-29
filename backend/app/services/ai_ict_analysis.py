@@ -484,6 +484,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
         from app.services import multi_setup_analyst as analyst
         analyst_mode=analyst.enabled()
         observed_ms=int(datetime.now(timezone.utc).timestamp()*1000)
+        compact_retry = False
         evidence=[];analyst_slot=None
         verified_candidates, verified_diagnostics, verified_audit = [], {}, {}
         if analyst_mode:
@@ -494,6 +495,15 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             async with SessionLocal() as candidate_session:
                 costs=await paper_settings(candidate_session)
                 allowed,analyst_slot=await analyst.review_allowed(candidate_session,datetime.now(timezone.utc))
+                if allowed and trigger == "scheduled":
+                    slot_start = datetime.fromtimestamp(analyst_slot / 1000, timezone.utc)
+                    prior = await candidate_session.scalar(select(AiAnalysisRun).where(
+                        AiAnalysisRun.started_at >= slot_start, AiAnalysisRun.trigger == "scheduled",
+                        AiAnalysisRun.error_code == "response_incomplete",
+                    ).order_by(AiAnalysisRun.id.desc()).limit(1))
+                    compact_retry = prior is not None and analyst.exhausted_scheduled_review(prior)
+                    if compact_retry and reasoning_effort in ("medium", "high", "xhigh", "max"):
+                        reasoning_effort = "low"
                 await candidate_session.commit()
             if not allowed:
                 draft.structured=verified.flat('بررسی این بازهٔ چهار‌ساعته قبلاً انجام شده است.')
@@ -656,6 +666,11 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 "not a new entry veto or an independent reason to replace an active scenario. "
                 "If unavailable say so; do not infer missing history."
             )
+            if compact_retry:
+                analyst_instructions += (
+                    "\nRecovery after output limit: reason briefly and return the complete required JSON. "
+                    "Use short Persian sentences and omit repeated explanations. Keep all required fields."
+                )
             horizontal_zones = snapshot(previous, outlook_major_levels, candles_by_interval.get("1h", []), observed_ms)
             user_payload, analyst_payload_audit = build_analyst_payload(
                 market={**market_payload, "horizontal_zones": horizontal_zones, "previous_hourly_watch": ((previous or {}).get("analyst_summary") or {}).get("hourly_watch", {}), "market_scenario":scenario, "channel_swings_4h": channel_swings, "previous_review": prior_review, "chart_patterns": patterns, "ended_patterns": drawings["ended"], "recent_broken_drawings": broken_drawings},

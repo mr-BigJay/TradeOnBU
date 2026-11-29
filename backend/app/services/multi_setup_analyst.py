@@ -156,6 +156,13 @@ def catalog(series, now_ms):
     return items
 
 
+def exhausted_scheduled_review(run):
+    if run.trigger != "scheduled" or run.status != "failed" or run.error_code != "response_incomplete":
+        return False
+    inference = ((run.structured or {}).get("_artifacts") or {}).get("inference") or {}
+    return (inference.get("response_metadata") or {}).get("incomplete_reason") == "max_output_tokens"
+
+
 async def review_allowed(session, now):
     """One normal call plus at most one bounded transient-error retry per slot."""
     from app.models import AiAnalysisRun
@@ -170,7 +177,8 @@ async def review_allowed(session, now):
     ended=run.completed_at
     if ended and ended.tzinfo is None:ended=ended.replace(tzinfo=timezone.utc)
     usage=((((run.structured or {}).get('_artifacts') or {}).get('inference') or {}).get('response_metadata') or {}).get('usage') or {}
-    # Never retry token exhaustion, malformed output, or authentication errors.
+    if exhausted_scheduled_review(run):
+        return bool(ended and now >= ended + timedelta(minutes=2)), slot
     return bool(run.status=='failed' and meta.get('retryable') is True and ended
                 and now>=ended+timedelta(minutes=2)
                 and int(usage.get('output_tokens') or 0)<5000),slot
