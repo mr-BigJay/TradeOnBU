@@ -1933,3 +1933,22 @@ label {
   align-items: center;
   gap: 0.5rem;
 }
+
+.dashboard-menu-links {
+  display: grid;
+  gap: .5rem;
+}
+
+.dashboard-menu-links a {
+  padding: .8rem 1rem;
+  background: var(--surface-2);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  text-decoration: none;
+}
+
+.dashboard-menu-links a:hover,
+.dashboard-menu-links a:focus-visible {
+  border-color: var(--primary);
+}
