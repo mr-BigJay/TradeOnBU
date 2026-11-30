@@ -9,13 +9,19 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
-const NAV: { id: Page; label: string; short: string }[] = [
+type NavItem = { id: Page; label: string; short: string };
+
+const NAV: NavItem[] = [
   { id: "outlook", label: "چشم‌انداز روزانه", short: "🌅" },
   { id: "analysis", label: "تحلیل", short: "📊" },
   { id: "opportunities", label: "فرصت‌ها", short: "🎯" },
   { id: "position", label: "پوزیشن", short: "📈" },
+  { id: "menu", label: "منو", short: "☰" },
+];
+
+const MENU: NavItem[] = [
   { id: "bitunix", label: "حساب Bitunix", short: "💼" },
   { id: "chatgpt", label: "ChatGPT", short: "🤖" },
   { id: "telegram", label: "تلگرام", short: "✈️" },
@@ -29,8 +35,9 @@ export default function App() {
   const [authBoot, setAuthBoot] = useState<"loading" | "done">("loading");
   const [authed, setAuthed] = useState(false);
   const [sessionUser, setSessionUser] = useState<string | null>(null);
-  const readPage = (): Page => NAV.find(n => n.id === window.location.hash.split("/")[1])?.id || "analysis";
+  const readPage = (): Page => [...NAV, ...MENU].find(n => n.id === window.location.hash.split("/")[1])?.id || "analysis";
   const [page, setPage] = useState<Page>(readPage);
+  const activeTab = MENU.some(item => item.id === page) ? "menu" : page;
   const navigate = (next: Page) => { window.location.hash = "/" + next; setPage(next); };
   useEffect(() => {
     const update = () => setPage(readPage());
@@ -136,7 +143,7 @@ export default function App() {
         {sessionUser && <p className="header-user">{sessionUser}</p>}
         <nav className="desktop-tabs" aria-label="منوی اصلی">
           {NAV.map((n) => (
-            <button key={n.id} type="button" className={page === n.id ? "active" : ""} onClick={() => navigate(n.id)}>
+            <button key={n.id} type="button" className={activeTab === n.id ? "active" : ""} onClick={() => navigate(n.id)}>
               {n.label}
             </button>
           ))}
@@ -144,6 +151,14 @@ export default function App() {
       </header>
 
       <main className={page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
+        {page === "menu" && (
+          <section className="card">
+            <h1>منو</h1>
+            <nav className="dashboard-menu-links" aria-label="صفحات منو">
+              {MENU.map(item => <a key={item.id} href={`#/${item.id}`}>{item.label}</a>)}
+            </nav>
+          </section>
+        )}
         {page === "behdark" && <BehDarkPage />}
         {page === "bitunix" && <BitunixAccountPage />}
         {page === "outlook" && <DailyOutlookPage />}
@@ -174,7 +189,7 @@ export default function App() {
           <button
             key={n.id}
             type="button"
-            className={`bottom-nav-item ${page === n.id ? "active" : ""}`}
+            className={`bottom-nav-item ${activeTab === n.id ? "active" : ""}`}
             onClick={() => navigate(n.id)}
           >
             <span className="bottom-nav-icon" aria-hidden>
