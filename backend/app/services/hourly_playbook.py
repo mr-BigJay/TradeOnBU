@@ -4,6 +4,7 @@ import math
 LABELS = {"A":"برگشت", "B":"ادامهٔ موج", "C":"شکست و بازآزمایی"}
 STRATEGIES = dict(A="ict_reversal", B="trend_continuation", C="breakout_retest")
 PLAN_PROMPT = """
+In market_summary_fa explicitly distinguish the weekly/monthly regime, current 4h leg and preferred intraday side (long, short or balanced). Explain why and what invalidates that preference. Weigh proximity to weekly extremes, 1h/4h ema_band_context, candles, volume, structural zones, channel and compression reversals together. Distinguish an intrabar wick from a closed reclaim, rejection or failed reclaim. Read successive closes relative to their own EMA20/50. Use verified fresh liquidity context when present: observed forced trades or OI alone cannot locate prospective liquidation clusters. Treat missing evidence as unknown. Do not require unanimous alignment or a fresh EMA crossover. Name the preferred A/B/C trigger, entry area, structural stop, first meaningful target and remaining net RR; distinguish directional preference from readiness to enter.
 Additionally return hourly_watch, at most three prospective hourly reaction plans:
 {strategy:"A"|"B"|"C",direction:"LONG"|"SHORT",anchor_ms:integer,zone_low:number,
 zone_high:number,expect_fa:string,stop_reference:number,target:number}.
@@ -29,6 +30,7 @@ READ_PROMPT = """Review the latest CLOSED hourly BTC candle against ONLY the sup
 plans and their expected reaction. Every key in watch is unfilled according to the execution ledger.
 Never infer consumption from earlier price reactions, another plan, or narrative text.
 Reconstruct break/retest chronology from the supplied closed candles and dated zone evidence. No new market analysis.
+Weigh fresh hourly EMA band behavior with the timestamped 4h EMA snapshot, weekly context, compression reversals, nearby levels and available market intelligence. A failed reclaim can change local preference in either direction. Observed liquidations do not establish future liquidation levels. Explain competing evidence concisely in reason_fa. EMA alignment is supporting context; it cannot replace a planned hourly reaction or veto it alone.
 YOU judge zone interaction (including wick and reclaim), strategy-specific reaction,
 branch prerequisites, structural stop, remaining room to target and net RR >=1.5 with costs.
 Use horizontal_zones to distinguish intact, broken and subsequently retested horizontal levels. A zone state is evidence; you still judge the expected reaction. Use pattern_edges_at_close for the hourly value of any named moving boundary, and major_zones

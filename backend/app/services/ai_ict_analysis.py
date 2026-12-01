@@ -674,6 +674,12 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             from app.services.horizontal_zone_memory import snapshot
             from app.services.long_term_context import load_context
             long_term = await load_context(market_svc, symbol, observed_ms, previous)
+            from app.services.strategy_features import ema_band_context
+            ema_context = {
+                "1h": ema_band_context(hourly_chart or candles_by_interval.get("1h", []), 3_600_000, observed_ms),
+                "4h": ema_band_context(four_hour_bars, 14_400_000, observed_ms),
+            }
+            market_payload["ema_band_context"] = ema_context
             market_payload["long_term_context"] = long_term
             analyst_instructions += (
                 "\nRead the closed monthly and weekly OHLC in market.long_term_context. "
@@ -778,6 +784,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 execution_feasibility=feasibility, market_scenario=scenario)
             if hourly_reaction.enabled():
                 structured["analyst_summary"]["hourly_watch"] = hourly_watch
+            structured["analyst_summary"]["ema_band_context"] = ema_context
             structured["analyst_summary"]["long_term_context"] = long_term
             structured["analyst_summary"]["horizontal_zones"] = horizontal_zones
             structured["analyst_summary"]["market_scenario"] = scenario

@@ -108,6 +108,9 @@ async def review_close(slot, bars):
             AiAnalysisRun.structured["analyst_summary"]["hourly_watch"].as_string().is_not(None)
         ).order_by(AiAnalysisRun.completed_at.desc()).limit(1))
         summary = (run.structured or {})["analyst_summary"] if run else {}
+        from app.services.strategy_features import ema_band_context
+        hourly_ema = ema_band_context(bars, HOUR, slot)
+        bars = bars[-12:]
         from app.services.compression_reversal import follow, notices
         watches = follow(summary.get("compression_watch"), (summary.get("chart_patterns") or []) +
                          (summary.get("recent_broken_drawings") or []), bars, slot)
@@ -143,6 +146,13 @@ async def review_close(slot, bars):
         payload = dict(hour_close_ms=slot, hourly_candles=[serialize_candle(b) for b in bars],
                        scenario=summary.get("market_scenario"), watch=plans, compression_watch=watches,
                        fees=dict(taker=paper.taker_fee_rate,slippage_bps=paper.slippage_bps))
+        from app.services.ai_market_intelligence import load_ai_market_intelligence
+        payload["market_intelligence"] = await load_ai_market_intelligence(session, symbol="BTCUSDT")
+        payload["ema_band_context"] = {"1h": hourly_ema,
+                                      "4h": (summary.get("ema_band_context") or {}).get("4h")}
+        long_term = summary.get("long_term_context") or {}
+        payload["closed_weekly"] = (long_term.get("1w") or [])[-12:]
+        payload["closed_monthly"] = (long_term.get("1M") or [])[-3:]
         patterns = summary.get("chart_patterns") or []
         payload["pattern_edges_at_close"] = [
             {"close_ms": b.time_ms + HOUR, "edges": pattern_edges_at_close(patterns, b.time_ms + HOUR)}
@@ -236,7 +246,7 @@ async def tick():
     async with SessionLocal() as session:
         if await session.get(HourlyReaction,slot) or not (await scheduling_allowed(session))[0]:
             return
-    bars = await MarketDataService(get_effective_settings()).fetch_closed_klines("BTCUSDT","1h",12)
+    bars = await MarketDataService(get_effective_settings()).fetch_closed_klines("BTCUSDT","1h",151)
     bars = [b for b in bars if b.time_ms+HOUR<=slot]
     if not bars or bars[-1].time_ms+HOUR != slot:
         return
