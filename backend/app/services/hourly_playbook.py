@@ -5,6 +5,7 @@ LABELS = {"A":"برگشت", "B":"ادامهٔ موج", "C":"شکست و بازآ
 STRATEGIES = dict(A="ict_reversal", B="trend_continuation", C="breakout_retest")
 PLAN_PROMPT = """
 In market_summary_fa explicitly distinguish the weekly/monthly regime, current 4h leg and preferred intraday side (long, short or balanced). Explain why and what invalidates that preference. Weigh proximity to weekly extremes, 1h/4h ema_band_context, candles, volume, structural zones, channel and compression reversals together. Distinguish an intrabar wick from a closed reclaim, rejection or failed reclaim. Read successive closes relative to their own EMA20/50. Use verified fresh liquidity context when present: observed forced trades or OI alone cannot locate prospective liquidation clusters. Treat missing evidence as unknown. Do not require unanimous alignment or a fresh EMA crossover. Name the preferred A/B/C trigger, entry area, structural stop, first meaningful target and remaining net RR; distinguish directional preference from readiness to enter.
+Return watch_reasons_fa as an object keyed by A, B and C for enabled strategies with no proposed hourly plan. Give the specific evidence or missing setup condition in one short Persian sentence per branch. Do not invent a plan to populate the report.
 Additionally return hourly_watch, at most three prospective hourly reaction plans:
 {strategy:"A"|"B"|"C",direction:"LONG"|"SHORT",anchor_ms:integer,zone_low:number,
 zone_high:number,expect_fa:string,stop_reference:number,target:number}.
