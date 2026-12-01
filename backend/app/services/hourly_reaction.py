@@ -27,7 +27,7 @@ from app.services.telegram_notifier import TelegramNotifier
 
 from app.services.horizontal_zone_memory import advance
 from app.services.siwc.responses_client import OpenAIResponsesError
-from app.services.hourly_playbook import LABELS, STRATEGIES, READ_PROMPT, pattern_edges_at_close
+from app.services.hourly_playbook import LABELS, STRATEGIES, READ_PROMPT, pattern_edges_at_close, watch_plans
 
 HOUR = 3_600_000
 
@@ -117,7 +117,23 @@ async def review_close(slot, bars):
         alerts = notices([watch for watch in watches if watch.get("reversal_ms") == slot])
         alert = "\n".join(dict.fromkeys(alerts))
         available = await strategy_settings(session)
-        plans = {k:p for k,p in summary.get("hourly_watch",{}).items() if available.get(STRATEGIES[p["strategy"]])}
+        plans = dict(summary.get("hourly_watch") or {})
+        history = await session.scalars(select(HourlyReaction).where(
+            HourlyReaction.close_ms < slot, HourlyReaction.close_ms >= slot - 6 * HOUR,
+        ).order_by(HourlyReaction.close_ms))
+        retired = set()
+        memory = []
+        for prior in history:
+            update = (prior.detail or {}).get("watch_update") or {}
+            for key in update.get("retired", []):
+                retired.add(key)
+                plans.pop(key, None)
+            for key, plan in update.get("added", {}).items():
+                if key not in retired:
+                    plans.setdefault(key, plan)
+            if update.get("observation"):
+                memory.append({"close_ms": prior.close_ms, "observation": update["observation"]})
+        plans = {k:p for k,p in plans.items() if available.get(STRATEGIES[p["strategy"]])}
         filled_keys = set(await session.scalars(select(
             SimPosition.extra["hourly_plan"].as_string()
         ).where(
@@ -125,7 +141,7 @@ async def review_close(slot, bars):
             SimPosition.fill_price.is_not(None),
         )))
         plans = {key: plan for key, plan in plans.items() if key not in filled_keys}
-        if not plans:
+        if run is None or (not plans and (not bars or not any(available.get(s) for s in STRATEGIES.values()))):
             if run is None:
                 reason, explanation = "no_reference_run", "تحلیل مرجع برای این ساعت پیدا نشد."
             elif not summary.get("hourly_watch"):
@@ -162,7 +178,35 @@ async def review_close(slot, bars):
         run_id = run.id if run else None
         stop_entries = (summary.get("market_scenario",{}).get("event") or {}).get("status") == "pause"
         payload["horizontal_zones"] = advance(summary.get("horizontal_zones") or {}, bars, slot)
+        payload["recent_observations"] = memory
+        payload["enabled_strategies"] = [s for s, name in STRATEGIES.items() if available.get(name)]
         decision = await ask_with_retry(session, payload, slot)
+        # Only server-validated updates may be replayed as future watch state.
+        decision.pop("watch_update", None)
+        if decision.get("action") == "WAIT":
+            raw_retired = decision.get("retire_keys")
+            removed = [k for k in plans if isinstance(raw_retired, list) and k in raw_retired]
+            additions = watch_plans(decision.get("new_plans"), {"1h": bars})
+            candidates = {}
+            for key, plan in additions.items():
+                low, high = plan["zone_low"], plan["zone_high"]
+                stop, target = plan["stop_reference"], plan["target"]
+                valid = stop < low <= high < target if plan["direction"] == "LONG" else target < low <= high < stop
+                if valid and key not in plans and key not in retired and available.get(STRATEGIES[plan["strategy"]]):
+                    candidates[key] = plan
+            if candidates:
+                used = await session.scalars(select(SimPosition.extra["hourly_plan"].as_string()).where(
+                    SimPosition.extra["hourly_plan"].as_string().in_(candidates),
+                    SimPosition.fill_price.is_not(None)))
+                for key in used:
+                    candidates.pop(key, None)
+            observation = str(decision.get("reason_fa") or "")[:700]
+            decision["watch_update"] = {"added": candidates, "retired": removed, "observation": observation}
+            updates = [f"رصد ساعتی جدید {p['strategy']} {p['direction']} | {p['zone_low']:,.1f} تا {p['zone_high']:,.1f} | {p['expect_fa']}" for p in candidates.values()]
+            if removed:
+                updates.append("پایان رصد " + "، ".join(removed))
+            if updates or alert:
+                alert = "\n".join(filter(None, [alert, *updates, observation]))
     async with SessionLocal() as session:
         row = await session.get(HourlyReaction,slot)
         row.run_id = run_id
@@ -187,7 +231,7 @@ async def review_close(slot, bars):
             elif int(datetime.now(timezone.utc).timestamp()*1000) >= slot+HOUR:
                 row.status = "stale_decision"
             else:
-                stop,target = float(decision["stop_loss"]),float(decision["take_profit"])
+                stop,target = float(decision["stop_loss"]),float(plan["target"])
                 if not all(math.isfinite(v) and v>0 for v in (stop,target)) or not decision.get("reason_fa"):
                     raise ValueError("invalid_order_fields")
                 row.executed_plan = key
