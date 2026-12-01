@@ -291,7 +291,21 @@ def _scenario_lines(summary):
     lines.extend(dict.fromkeys(notices(summary.get("compression_watch") or [])))
     watches = summary.get("hourly_watch") or {}
     if "hourly_watch" in summary:
+        from app.services.hourly_playbook import LABELS
+        enabled = summary.get("watch_strategy_enabled") or {}
+        reasons = summary.get("watch_reasons_fa") or {}
+        watches = {k: p for k, p in watches.items() if enabled.get(p["strategy"]) is not False}
         lines.append(f"تعداد سناریوهای تحت رصد ساعتی: {len(watches)}")
+        for key, name in LABELS.items():
+            directions = [p["direction"] for p in watches.values() if p["strategy"] == key]
+            if enabled.get(key) is False:
+                state = "غیرفعال در تنظیمات"
+            elif directions:
+                state = "تحت رصد برای " + " و ".join(dict.fromkeys(
+                    "خرید" if direction == "LONG" else "فروش" for direction in directions))
+            else:
+                state = "پلنی ثبت نشده؛ " + (reasons.get(key) or "دلیل ثبت نشده است.")
+            lines.append(f"استراتژی {key} · {name} | {state}")
     for plan in watches.values():
         lines.append(f"رصد ساعتی {plan['strategy']} · {plan['direction']} در "
                      f"{_zone(plan['zone_low'],plan['zone_high'])} | {plan['expect_fa']}")

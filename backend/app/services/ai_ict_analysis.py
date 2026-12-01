@@ -782,12 +782,22 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             drawings["active"] = ([channel] if channel else []) + [
                 p for p in drawings["active"] if not (p["timeframe"]=="4h" and p["kind"].endswith("_channel"))]
             hourly_watch = hourly_playbook.watch_plans(structured.get("hourly_watch"), candles_by_interval)
+            reasons = structured.get("watch_reasons_fa")
+            reasons = reasons if isinstance(reasons, dict) else {}
             structured=analyst.compile_response(structured,evidence,candles_by_interval,costs,
                 int(datetime.now(timezone.utc).timestamp()*1000),observed_ms,enabled_strategies,
                 outlook_major_levels=outlook_major_levels,
                 execution_feasibility=feasibility, market_scenario=scenario)
             if hourly_reaction.enabled():
                 structured["analyst_summary"]["hourly_watch"] = hourly_watch
+                structured["analyst_summary"]["watch_strategy_enabled"] = {
+                    key: bool(enabled_strategies.get(strategy))
+                    for key, strategy in hourly_playbook.STRATEGIES.items()
+                }
+                structured["analyst_summary"]["watch_reasons_fa"] = {
+                    key: " ".join(reasons[key].split())[:220] for key in hourly_playbook.LABELS
+                    if isinstance(reasons.get(key), str) and reasons[key].strip()
+                }
             structured["analyst_summary"]["ema_band_context"] = ema_context
             structured["analyst_summary"]["long_term_context"] = long_term
             structured["analyst_summary"]["horizontal_zones"] = horizontal_zones
