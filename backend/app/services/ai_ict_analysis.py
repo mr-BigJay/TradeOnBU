@@ -648,6 +648,12 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                     patterns.append(triangle)
             from app.services.market_scenario import recent_channel_breaks, hourly_break_watch
             broken_drawings = recent_channel_breaks(previous, drawings, four_hour_bars, swings)
+            from app.services.compression_reversal import follow
+            prior_summary = (previous or {}).get("analyst_summary") or {}
+            reversals = follow(prior_summary.get("compression_watch"),
+                               patterns + drawings["ended"] + broken_drawings,
+                               candles_by_interval.get("1h", []), observed_ms)
+            analyst_instructions += "\nReview compression_watch: a reclaimed failed break followed by an opposite close shifts the local watch direction. Consider a prospective C retest of the opposite edge; preserve structural risk rules."
             for item in patterns:
                 if item["timeframe"] == "4h" and item["kind"].endswith("_channel"):
                     hourly_break_watch(item, candles_by_interval.get("1h", []), observed_ms)
@@ -684,7 +690,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             horizontal_zones = snapshot(previous, outlook_major_levels, candles_by_interval.get("1h", []), observed_ms)
             analyst_instructions += "\nProvisional channel edge bands can seed hourly watches. Require the strategy reaction for entry; proximity alone is insufficient."
             user_payload, analyst_payload_audit = build_analyst_payload(
-                market={**market_payload, "horizontal_zones": horizontal_zones, "previous_hourly_watch": ((previous or {}).get("analyst_summary") or {}).get("hourly_watch", {}), "market_scenario":scenario, "channel_swings_4h": channel_swings, "previous_review": prior_review, "chart_patterns": patterns, "ended_patterns": drawings["ended"], "recent_broken_drawings": broken_drawings},
+                market={**market_payload, "compression_watch": reversals, "horizontal_zones": horizontal_zones, "previous_hourly_watch": ((previous or {}).get("analyst_summary") or {}).get("hourly_watch", {}), "market_scenario":scenario, "channel_swings_4h": channel_swings, "previous_review": prior_review, "chart_patterns": patterns, "ended_patterns": drawings["ended"], "recent_broken_drawings": broken_drawings},
                 evidence_catalog=evidence,
                 outlook_major_levels=outlook_major_levels,
                 market_intelligence=market_intelligence,
@@ -776,6 +782,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
             structured["analyst_summary"]["horizontal_zones"] = horizontal_zones
             structured["analyst_summary"]["market_scenario"] = scenario
             structured["analyst_summary"]["recent_broken_drawings"] = broken_drawings
+            structured["analyst_summary"]["compression_watch"] = reversals
             structured["analyst_summary"]["drawing_memory"] = drawings
             structured["analyst_summary"]["chart_patterns"] = drawings["active"]
             structured["analyst_summary"]["previous_review"] = prior_review

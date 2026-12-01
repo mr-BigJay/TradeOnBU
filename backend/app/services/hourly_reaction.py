@@ -108,6 +108,11 @@ async def review_close(slot, bars):
             AiAnalysisRun.structured["analyst_summary"]["hourly_watch"].as_string().is_not(None)
         ).order_by(AiAnalysisRun.completed_at.desc()).limit(1))
         summary = (run.structured or {})["analyst_summary"] if run else {}
+        from app.services.compression_reversal import follow, notices
+        watches = follow(summary.get("compression_watch"), (summary.get("chart_patterns") or []) +
+                         (summary.get("recent_broken_drawings") or []), bars, slot)
+        alerts = notices([watch for watch in watches if watch.get("reversal_ms") == slot])
+        alert = "\n".join(dict.fromkeys(alerts))
         available = await strategy_settings(session)
         plans = {k:p for k,p in summary.get("hourly_watch",{}).items() if available.get(STRATEGIES[p["strategy"]])}
         filled_keys = set(await session.scalars(select(
@@ -129,13 +134,14 @@ async def review_close(slot, bars):
             row = await session.get(HourlyReaction, slot)
             row.run_id = run.id if run else None
             row.status = "wait"
+            row.notice = alert or None
             row.detail = {"action": "WAIT", "execution_reason": reason, "reason_fa": explanation}
             await session.commit()
             return
 
         paper = await get_or_create_settings(session)
         payload = dict(hour_close_ms=slot, hourly_candles=[serialize_candle(b) for b in bars],
-                       scenario=summary.get("market_scenario"), watch=plans,
+                       scenario=summary.get("market_scenario"), watch=plans, compression_watch=watches,
                        fees=dict(taker=paper.taker_fee_rate,slippage_bps=paper.slippage_bps))
         patterns = summary.get("chart_patterns") or []
         payload["pattern_edges_at_close"] = [
@@ -150,6 +156,7 @@ async def review_close(slot, bars):
     async with SessionLocal() as session:
         row = await session.get(HourlyReaction,slot)
         row.run_id = run_id
+        row.notice = alert or None
         row.detail = decision
         action = decision.get("action")
         if action == "WAIT":
@@ -214,6 +221,8 @@ async def review_close(slot, bars):
                     row.status,row.executed_plan = "unfilled",None
         else:
             raise ValueError("invalid_hourly_action")
+        if alert and row.status == "opened":
+            row.notice = alert + "\n" + row.notice
         await session.commit()
 
 

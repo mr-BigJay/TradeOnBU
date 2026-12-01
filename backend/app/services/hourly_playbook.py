@@ -34,7 +34,7 @@ branch prerequisites, structural stop, remaining room to target and net RR >=1.5
 Use horizontal_zones to distinguish intact, broken and subsequently retested horizontal levels. A zone state is evidence; you still judge the expected reaction. Use pattern_edges_at_close for the hourly value of any named moving boundary, and major_zones
 for horizontal obstacles. Apply the moving boundary only to plans explicitly tied to it.
 For C distinguish the close outside from a later retest; for B assess obstacles before target.
-Ignore converged geometry. If a required moving edge is unavailable, WAIT on that branch.
+Use compression_watch to recognize a failed break, reclaim, and subsequent opposite breakout. Explain its implications for the supplied plans; C requires a later retest before entry. Ignore converged geometry. If a required moving edge is unavailable, WAIT on that branch.
 Compare the stop distance to normal hourly ranges and place the stop beyond the structural swing. Keep the planned structural objective. If those levels leave insufficient room at market, WAIT. Use WAIT if no eligible plan or no reaction. Do not re-enter a consumed plan.
 Return JSON {action:"WAIT"|"ENTER",plan_key:string,reason_fa:string,stop_loss:number,
 take_profit:number}. ENTER means execute paper market immediately. Never invent fills."""
