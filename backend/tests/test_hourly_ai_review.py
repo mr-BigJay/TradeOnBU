@@ -90,3 +90,33 @@ async def test_only_exact_filled_key_is_removed(session, monkeypatch):
     monkeypatch.setattr(hourly, "ask", ask)
     await hourly.review_close(slot, [])
     assert set(ask.await_args.args[1]["watch"]) == {fresh}
+
+
+@pytest.mark.asyncio
+async def test_empty_reference_can_register_then_retire_hourly_retest(session, monkeypatch):
+    close = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    slot = int(close.timestamp() * 1000)
+    anchor = slot - hourly.HOUR
+    key = f"C:LONG:{anchor}"
+    plan = dict(strategy="C", direction="LONG", anchor_ms=anchor, zone_low=100,
+                zone_high=101, stop_reference=95, target=115, expect_fa="بازآزمایی ضلع بالا")
+    session.add(AiAnalysisRun(status="completed", completed_at=close-timedelta(hours=2),
+        structured={"analyst_summary":{"hourly_watch":{}}}))
+    for i in range(3):
+        session.add(HourlyReaction(close_ms=slot+i*hourly.HOUR))
+    await session.commit()
+    ask = AsyncMock(side_effect=[
+        dict(action="WAIT", new_plans=[plan], reason_fa="شکست ثبت شد"),
+        dict(action="WAIT", retire_keys=[key], reason_fa="ضلع از دست رفت"),
+        dict(action="WAIT", reason_fa="فرصت تازه‌ای نیست"),
+    ])
+    monkeypatch.setattr(hourly, "SessionLocal", TestSession)
+    monkeypatch.setattr(hourly, "ask", ask)
+    for i in range(3):
+        await hourly.review_close(slot+i*hourly.HOUR, [Candle(100,105,99,104,anchor+i*hourly.HOUR)])
+    payloads = [call.args[1] for call in ask.await_args_list]
+    assert not payloads[0]["watch"]
+    assert key in payloads[1]["watch"] and not payloads[2]["watch"]
+    assert payloads[1]["recent_observations"][-1]["close_ms"] == slot
+    row = await session.get(HourlyReaction, slot)
+    assert row.position_id is None and "رصد ساعتی جدید" in row.notice
