@@ -110,6 +110,7 @@ async def review_close(slot, bars):
         summary = (run.structured or {})["analyst_summary"] if run else {}
         from app.services.strategy_features import ema_band_context
         hourly_ema = ema_band_context(bars, HOUR, slot)
+        correction_bars = bars
         bars = bars[-12:]
         from app.services.compression_reversal import follow, notices
         watches = follow(summary.get("compression_watch"), (summary.get("chart_patterns") or []) +
@@ -178,6 +179,8 @@ async def review_close(slot, bars):
         run_id = run.id if run else None
         stop_entries = (summary.get("market_scenario",{}).get("event") or {}).get("status") == "pause"
         payload["horizontal_zones"] = advance(summary.get("horizontal_zones") or {}, bars, slot)
+        from app.services.correction_channel import correction_watch
+        payload["correction_watch"] = correction_watch(summary.get("correction_watch"), [], correction_bars, [], slot)
         payload["recent_observations"] = memory
         payload["enabled_strategies"] = [s for s, name in STRATEGIES.items() if available.get(name)]
         decision = await ask_with_retry(session, payload, slot)
