@@ -95,3 +95,33 @@ def strategy_features(candles_by_interval, *, timeframes=("4h", "1h", "15m", "5m
         tf: for_interval(tf)
         for tf in timeframes
     }}
+
+
+def ema_band_context(bars, step_ms, now_ms):
+    """Describe the last three closed candles against their own EMA20/50 band."""
+    closed = [b for b in bars if b.time_ms + step_ms <= now_ms][-150:]
+    if (len(closed) < 53 or now_ms - (closed[-1].time_ms + step_ms) >= step_ms
+            or any(b.time_ms - a.time_ms != step_ms for a, b in zip(closed, closed[1:]))
+            or any(not math.isfinite(b.close) or b.close <= 0 for b in closed)):
+        return {"status": "unavailable"}
+    prices = [b.close for b in closed]
+    previous = None
+    samples = []
+    for end in range(len(closed)-3, len(closed)+1):
+        bar = closed[end-1]
+        fast, slow = (_ema(prices[:end], period) for period in (20, 50))
+        low, high = sorted((fast, slow))
+        side = "above" if bar.close > high else "below" if bar.close < low else "inside"
+        reaction = "none"
+        if previous in ("below", "inside") and side == "above":
+            reaction = "reclaimed_above"
+        elif previous in ("above", "inside") and side == "below":
+            reaction = "lost_below"
+        elif side == "below" and bar.high >= low:
+            reaction = "rejected_from_below"
+        elif side == "above" and bar.low <= high:
+            reaction = "held_from_above"
+        samples.append(dict(close_ms=bar.time_ms+step_ms, close=bar.close, ema20=round(fast, 4),
+                            ema50=round(slow, 4), position=side, reaction=reaction))
+        previous = side
+    return {"status": "ok", "recent": samples[-3:]}

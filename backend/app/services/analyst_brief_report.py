@@ -287,6 +287,8 @@ def _scenario_lines(summary):
         lines.append("پوشش خبر و تقویم اقتصادی در این بررسی در دسترس نیست.")
     if event.get("news_available") is False and event.get("calendar_available"):
         lines.append("پوشش خبرهای جهان در این نوبت در دسترس نیست.")
+    from app.services.compression_reversal import notices
+    lines.extend(dict.fromkeys(notices(summary.get("compression_watch") or [])))
     watches = summary.get("hourly_watch") or {}
     if "hourly_watch" in summary:
         lines.append(f"تعداد سناریوهای تحت رصد ساعتی: {len(watches)}")
