@@ -683,6 +683,14 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                 "1h": ema_band_context(hourly_chart or candles_by_interval.get("1h", []), 3_600_000, observed_ms),
                 "4h": ema_band_context(four_hour_bars, 14_400_000, observed_ms),
             }
+            from app.services.daily_outlook_data import aggregate_complete
+            from app.services.verified_trade_plan import atr
+            daily_bars = aggregate_complete(four_hour_bars, days=1, now_ms=observed_ms)
+            setup_context = {"columns": ["open_time_ms", "open", "high", "low", "close"],
+                             "atr14_4h": atr(four_hour_bars)}
+            for interval, bars in (("1d", daily_bars[-14:]), ("4h", four_hour_bars[-18:])):
+                setup_context[interval] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars]
+            market_payload["higher_timeframe_setup"] = setup_context
             market_payload["ema_band_context"] = ema_context
             market_payload["long_term_context"] = long_term
             analyst_instructions += (
@@ -798,6 +806,7 @@ async def _execute_inference(*, run_id: int, trigger: str, model_override: str |
                     key: " ".join(reasons[key].split())[:220] for key in hourly_playbook.LABELS
                     if isinstance(reasons.get(key), str) and reasons[key].strip()
                 }
+            structured["analyst_summary"]["higher_timeframe_setup"] = setup_context
             structured["analyst_summary"]["ema_band_context"] = ema_context
             structured["analyst_summary"]["long_term_context"] = long_term
             structured["analyst_summary"]["horizontal_zones"] = horizontal_zones
