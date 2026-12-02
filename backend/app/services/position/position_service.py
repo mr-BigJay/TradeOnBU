@@ -164,11 +164,13 @@ class SimPositionService:
         from app.domain.execution_tp_cap import apply_execution_take_profit_cap
         from app.services.execution_tp_cap_apply import build_execution_tp_extra
 
+        structural_target = bool((req.order_extra or {}).get("four_hour_structural_target"))
         tp_cap = apply_execution_take_profit_cap(
             direction=req.direction,
             entry=float(entry_for_tp_cap),
             stop_loss=req.stop_loss,
             take_profit_ai=req.take_profit,
+            preserve_structural_target=structural_target,
             take_profit_2_ai=req.take_profit_2,
         )
         execution_tp = tp_cap.execution_take_profit
@@ -187,6 +189,7 @@ class SimPositionService:
                 settings, direction=req.direction, entry=float(entry_for_tp_cap),
                 sl=req.stop_loss, tp=req.take_profit,
                 min_net_rr=HARD_MIN_AUTO_PAPER_NET_RR,
+                preserve_structural_target=structural_target,
                 order_type=order_type,
             )
             if not rr.acceptable:
@@ -210,6 +213,9 @@ class SimPositionService:
                 now=now,
             )
         )
+
+        if structural_target:
+            order_extra["execution_tp_cap_max_rr"] = None
 
         pos = SimPosition(
             public_id=public_id,
@@ -328,6 +334,7 @@ class SimPositionService:
                 sl=pos.stop_loss, tp=cap_result.take_profit,
                 min_net_rr=required_rr,
                 entry_fill_price=fill,
+                preserve_structural_target=bool((pos.extra or {}).get("four_hour_structural_target")),
                 order_type=pos.order_type,
             )
             if not rr_after_fill.acceptable:
