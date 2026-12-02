@@ -30,6 +30,7 @@ def auto_paper_rr_from_settings(
     min_net_rr: float,
     entry_fill_price: float | None = None,
     order_type: str = "limit",
+    preserve_structural_target: bool = False,
 ) -> RRCalculation:
     """Evaluate the EXECUTABLE TP, not the AI's original larger target.
 
@@ -42,6 +43,7 @@ def auto_paper_rr_from_settings(
         entry=ref_entry,
         stop_loss=sl,
         take_profit_ai=tp,
+        preserve_structural_target=preserve_structural_target,
     )
     model = execution_model_from_sim_settings(sim)
     is_limit_entry = order_type.lower() == "limit"
