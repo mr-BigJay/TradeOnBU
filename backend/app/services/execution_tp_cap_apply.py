@@ -146,6 +146,7 @@ def compute_post_fill_execution_tp(
         entry=float(fill_price),
         stop_loss=float(pos.stop_loss),
         take_profit_ai=float(ai_tp),
+        preserve_structural_target=bool(extra.get("four_hour_structural_target")),
         take_profit_2_ai=extra.get("ai_original_take_profit_2"),
     )
     new_tp = float(tp_cap.execution_take_profit)
