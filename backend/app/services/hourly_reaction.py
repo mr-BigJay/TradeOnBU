@@ -167,6 +167,7 @@ async def review_close(slot, bars):
         payload["market_intelligence"] = await load_ai_market_intelligence(session, symbol="BTCUSDT")
         payload["ema_band_context"] = {"1h": hourly_ema,
                                       "4h": (summary.get("ema_band_context") or {}).get("4h")}
+        payload["higher_timeframe_setup"] = summary.get("higher_timeframe_setup") or {}
         long_term = summary.get("long_term_context") or {}
         payload["closed_weekly"] = (long_term.get("1w") or [])[-12:]
         payload["closed_monthly"] = (long_term.get("1M") or [])[-3:]
@@ -234,7 +235,8 @@ async def review_close(slot, bars):
             elif int(datetime.now(timezone.utc).timestamp()*1000) >= slot+HOUR:
                 row.status = "stale_decision"
             else:
-                stop,target = float(decision["stop_loss"]),float(plan["target"])
+                stop, target = float(plan["stop_reference"]), float(plan["target"])
+                row.detail = {**decision, "stop_loss": stop, "take_profit": target}
                 if not all(math.isfinite(v) and v>0 for v in (stop,target)) or not decision.get("reason_fa"):
                     raise ValueError("invalid_order_fields")
                 row.executed_plan = key
@@ -242,6 +244,14 @@ async def review_close(slot, bars):
                 service = SimPositionService()
                 from app.services.verified_plan_risk import budget
                 price, _ = await service.market.fetch_ticker("BTCUSDT")
+                atr_4h = (summary.get("higher_timeframe_setup") or {}).get("atr14_4h")
+                if atr_4h and abs(price - stop) < 0.5 * atr_4h:
+                    row.executed_plan = None
+                    row.status = "wait"
+                    row.detail = {**row.detail, "action": "WAIT", "execution_reason": "stop_inside_4h_noise",
+                                  "reason_fa": "فاصلهٔ ورود تا ابطال از نصف دامنهٔ واقعی میانگین چهارساعته کمتر است."}
+                    await session.commit()
+                    return
                 risk, reason = await budget(session, paper, SimpleNamespace(direction=plan["direction"],
                     entry_price=price,stop_loss=stop),datetime.now(timezone.utc))
                 if not risk:
@@ -257,7 +267,8 @@ async def review_close(slot, bars):
                     await session.commit()
                     return
                 order = OrderRequest("BTCUSDT",plan["direction"],risk["margin"],risk["leverage"],
-                    "market",None,stop,target,order_extra={"hourly_plan":key,"hour_close_ms":slot})
+                    "market",None,stop,target,order_extra={"hourly_plan":key,"hour_close_ms":slot,
+                    "four_hour_structural_target": bool(summary.get("higher_timeframe_setup"))})
                 try:
                     result = await service.create_order(session, order, commit=False)
                 except EntryRewardRiskError as exc:

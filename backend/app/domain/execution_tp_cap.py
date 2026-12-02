@@ -45,6 +45,7 @@ def apply_execution_take_profit_cap(
     stop_loss: float,
     take_profit_ai: float,
     take_profit_2_ai: float | None = None,
+    preserve_structural_target: bool = False,
 ) -> ExecutionTpCapResult:
     """
     Cap execution TP(s) to 2.5R from entry/SL. Entry and SL are not modified.
@@ -62,13 +63,13 @@ def apply_execution_take_profit_cap(
         )
 
     risk = abs(entry - stop_loss)
-    if risk <= 0:
+    if risk <= 0 or preserve_structural_target:
         return ExecutionTpCapResult(
             ai_take_profit=take_profit_ai,
             execution_take_profit=take_profit_ai,
             ai_take_profit_2=take_profit_2_ai,
             execution_take_profit_2=take_profit_2_ai,
-            risk=0.0,
+            risk=risk,
             was_capped=False,
             was_capped_tp2=False,
         )
