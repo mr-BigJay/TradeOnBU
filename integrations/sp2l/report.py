@@ -15,18 +15,35 @@ def snapshot(login, server):
             and account.server == server and account.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO):
         return {"state": "offline"}
     now = datetime.now(timezone.utc)
-    positions = mt5.positions_get(symbol="XAUUSD")
-    deals = mt5.history_deals_get(now - timedelta(days=7), now)
+    symbol = os.environ.get("SP2L_SYMBOL", "XAUUSD_i")
+    positions = mt5.positions_get(symbol=symbol)
+    deals = mt5.history_deals_get(datetime(1970, 1, 1, tzinfo=timezone.utc), now)
     if positions is None or deals is None:
         return {"state": "offline"}
 
-    def rows(records):
-        return [dict(ticket=r.ticket, side="buy" if r.type == 0 else "sell", lots=r.volume,
-                     price=r.price_open if hasattr(r, "price_open") else r.price, profit=r.profit)
-                for r in records if r.magic in (8, 9) and r.symbol == "XAUUSD" and r.type in (0, 1)]
+    trades = [d for d in deals if d.symbol == symbol and d.type in (0, 1)]
+    opened = {d.position_id for d in trades
+              if d.position_id and d.magic in (8, 9) and d.entry == mt5.DEAL_ENTRY_IN}
+    live = [p for p in positions if p.identifier in opened or p.magic in (8, 9)]
+    opened.update(p.identifier for p in live)
+    owned = [d for d in trades if d.position_id in opened]
+    cutoff = (now - timedelta(days=7)).timestamp()
+    recent = sorted((d for d in owned if d.time >= cutoff),
+                    key=lambda d: (d.time_msc, d.ticket), reverse=True)[:30]
 
-    return {"state": "ok", "currency": account.currency, "positions": rows(positions),
-            "deals": rows(reversed(deals))[:30]}
+    def net(d):
+        return d.profit + d.commission + d.swap + d.fee
+
+    def row(r, price, profit):
+        return dict(ticket=r.ticket, side="buy" if r.type == 0 else "sell",
+                    lots=r.volume, price=price, profit=profit)
+
+    return {"state": "ok", "currency": account.currency,
+            "summary": {"opened": len(opened), "open": len(live),
+                        "booked": sum(net(d) for d in owned),
+                        "floating": sum(p.profit + p.swap for p in live)},
+            "positions": [row(p, p.price_open, p.profit + p.swap) for p in live],
+            "deals": [dict(row(d, d.price, net(d)), time=d.time) for d in recent]}
 
 
 if __name__ == "__main__":
