@@ -1,3 +1,4 @@
+import { LegacyAiSwitch } from "./LegacyAiSwitch";
 import { useCallback, useEffect, useState } from "react";
 import { IndicatorContext } from "./IndicatorContext";
 import { StrategyDiagnostics } from "./StrategyDiagnostics";
@@ -139,6 +140,7 @@ export function AiAnalysisPage({ onOpenPaperPosition }: Props) {
         </p>
       </header>
 
+      <LegacyAiSwitch />
       <EntryStrategies />
 
       {msg && <p className={`toast ${msg.includes("خطا") || msg.includes("409") ? "toast-error" : "toast-ok"}`}>{msg}</p>}
