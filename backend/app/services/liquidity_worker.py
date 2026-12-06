@@ -95,6 +95,11 @@ async def paper_entry(session, setup, run_id, parent_id):
             "four_hour_structural_target":True}), commit=False)
     if not result.success:
         raise ValueError("paper_execution_rejected")
+    from app.models import SimPosition
+    pos = await session.scalar(select(SimPosition).where(SimPosition.public_id == result.position_id))
+    if (not pos or not pos.fill_price or not setup.zone_low <= pos.fill_price <= setup.zone_high
+            or not ai_switches.enabled("liquidity")):
+        raise ValueError("paper_fill_unverified")
     return result.position_id
 
 
@@ -181,6 +186,16 @@ async def _run(session, manual):
         log.warning("Liquidity review %s failed (%s)", row.id, type(exc).__name__)
     row.latency_ms = round((time.monotonic()-started)*1000)
     await session.commit()
+    if row.status != "error" and (primary or row.status == "CONFIRM_ENTRY"):
+        from app.services.telegram_notifier import TelegramNotifier
+        heading = "تحلیل جامع نقدینگی" if primary else "تأیید ورود و ثبت پوزیشن آزمایشی"
+        message = [heading, f"BTCUSDT · #{row.id}", result.report_fa if primary else result.reason_fa]
+        if result.setup:
+            plan = result.setup
+            message.append(f"{plan.direction} | ورود {plan.entry:g} | حد ضرر {plan.stop_loss:g} | حد سود {plan.take_profit:g}")
+        if row.body.get("position_id"):
+            message.append(f"شناسه پوزیشن {row.body['position_id']}")
+        await TelegramNotifier().send_message("\n".join(message), parse_mode=None)
     return row.id
 
 
