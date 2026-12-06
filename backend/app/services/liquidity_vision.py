@@ -52,7 +52,7 @@ async def analyse(token: str, model: str, folder: Path, context: dict, *, hourly
             raise ValueError("stale_source:" + key)
         data = base64.b64encode((folder / key).read_bytes()).decode("ascii")
         content.extend([
-            {"type": "input_text", "text": f"{key} | source time (user supplied): {stamp}"},
+            {"type": "input_text", "text": f"{key} | source time: {stamp}"},
             {"type": "input_image", "detail": "high", "image_url": f"data:{image['media_type']};base64,{data}"},
         ])
     response = await stream_analysis_response(token, model=model, instructions=HOURLY if hourly else PRIMARY,
