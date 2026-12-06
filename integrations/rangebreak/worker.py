@@ -1,0 +1,307 @@
+"""Independent, public-data-only paper simulation of the audited A/B baseline."""
+from __future__ import annotations
+
+import fcntl
+import http.client
+import json
+import math
+import os
+import sqlite3
+import ssl
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+SYMBOLS = tuple(s + "USDT" for s in ("BTC", "ETH", "BNB", "XRP", "SOL", "TRX", "HYPE", "ZEC", "DOGE", "LINK"))
+FRAMES = (60, 120, 240)
+DIRECTIONS = {"both": (1, -1), "long": (1,), "short": (-1,)}
+MINUTE = 60_000
+FEE = 0.0006
+SLIP = 0.0002
+NOTIONAL = 500.0
+MARGIN = 50.0
+INITIAL = 10_000.0
+SCHEMA = 1
+STATE_DIR = Path("/state")
+REPORT_DIR = Path("/report")
+PORTFOLIOS = tuple((f"{mode}-{tf}-{direction}", mode, tf, direction)
+                   for mode in ("A", "B") for tf in FRAMES for direction in DIRECTIONS)
+
+
+class RateLimited(Exception):
+    pass
+
+
+def public_json(path, params=None):
+    """Fixed host/path, TLS verification, GET only, no redirects, no credentials."""
+    if path not in ("/fapi/v1/time", "/fapi/v1/klines"):
+        raise ValueError("unapproved endpoint")
+    conn = http.client.HTTPSConnection("fapi.binance.com", timeout=15, context=ssl.create_default_context())
+    try:
+        conn.request("GET", path + ("?" + urlencode(params) if params else ""),
+                     headers={"Accept": "application/json", "User-Agent": "TradeOnBU-RangeBreak-Paper/1"})
+        response = conn.getresponse()
+        if response.status in (418, 429):
+            raise RateLimited()
+        if response.status != 200:
+            raise OSError("market data unavailable")
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("oversized market data")
+        return json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    finally:
+        conn.close()
+
+
+def minute_rows(symbol, start, stop):
+    """Inclusive start, exclusive stop. Require an unbroken range of closed minutes."""
+    if symbol not in SYMBOLS or start % MINUTE or stop % MINUTE or not 0 < (stop-start)//MINUTE <= 1500:
+        raise ValueError("invalid market range")
+    raw = public_json("/fapi/v1/klines", dict(symbol=symbol, interval="1m",
+                      startTime=start, endTime=stop-1, limit=(stop-start)//MINUTE))
+    if not isinstance(raw, list) or len(raw) != (stop-start)//MINUTE:
+        raise ValueError("incomplete market data")
+    result = []
+    for i, row in enumerate(raw):
+        t = start + i*MINUTE
+        if not isinstance(row, list) or len(row) < 9 or row[0] != t or row[6] != t+MINUTE-1:
+            raise ValueError("noncontiguous market data")
+        o,h,l,c = map(float,row[1:5])
+        n = row[8]
+        if not all(math.isfinite(x) and x > 0 for x in (o,h,l,c)) or not l <= min(o,c) <= max(o,c) <= h:
+            raise ValueError("invalid price")
+        if type(n) is not int or n < 0:
+            raise ValueError("invalid trade count")
+        result.append((t,o,h,l,c,n))
+    return result
+
+
+def signal(bars):
+    """24 completed bars; the first 22 determine range and mean trade count."""
+    if len(bars) != 24:
+        return None
+    prior, last = bars[:-2], bars[-1]
+    support = min(b[3] for b in prior)
+    resistance = max(b[2] for b in prior)
+    mean_count = sum(b[5] for b in prior) / 22
+    if last[5] <= mean_count:
+        return None
+    if last[4] > resistance:
+        return 1, support, resistance
+    if last[4] < support:
+        return -1, support, resistance
+    return None
+
+
+def new_state(now):
+    # Warm up from an aligned 4H boundary, without creating historical trades.
+    boundary = now // (240*MINUTE) * (240*MINUTE)
+    return dict(schema=SCHEMA, cursor=boundary-25*240*MINUTE,
+                trade_after=(now//MINUTE+1)*MINUTE,
+                frames={str(tf): {"bars": [], "partial": None} for tf in FRAMES},
+                positions={key: [] for key, *_ in PORTFOLIOS}, price=None)
+
+
+def append_bar(frame, tf, row):
+    t,o,h,l,c,n = row
+    width = tf*MINUTE
+    bucket = t//width*width
+    p = frame["partial"]
+    if p is None:
+        if t != bucket:
+            raise ValueError("partial bar started out of alignment")
+        p = [bucket,o,h,l,c,n]
+    else:
+        if p[0] != bucket:
+            raise ValueError("unexpected bar boundary")
+        p = [bucket,p[1],max(p[2],h),min(p[3],l),c,p[5]+n]
+    if t+MINUTE == bucket+width:
+        frame["bars"] = (frame["bars"]+[p])[-24:]
+        frame["partial"] = None
+    else:
+        frame["partial"] = p
+
+
+def step(state, row):
+    """One minute; signal/entry before exits, as in the historical A/B simulator."""
+    t,o,h,l,c,n = row
+    if t != state["cursor"]:
+        raise ValueError("unexpected minute")
+    candidates = {}
+    if t >= state["trade_after"]:
+        for tf in FRAMES:
+            if t % (tf*MINUTE) == 0:
+                bars = state["frames"][str(tf)]["bars"]
+                if bars and bars[-1][0] == t-tf*MINUTE:
+                    candidates[tf] = signal(bars)
+    closed = []
+    for key, mode, tf, direction in PORTFOLIOS:
+        positions = state["positions"][key]
+        sig = candidates.get(tf)
+        if sig:
+            side,support,resistance = sig
+            if side in DIRECTIONS[direction] and not any(mode == "B" or p["side"] == side for p in positions):
+                entry = o*(1+side*SLIP)
+                sl = support if side == 1 else resistance
+                risk = (entry-sl)*side
+                if risk > 0:
+                    positions.append(dict(side=side, entry_time=t, entry=entry, sl=sl,
+                                          tp=entry+side*2*risk, qty=NOTIONAL/entry))
+        remaining = []
+        for p in positions:
+            side, sl, tp = p["side"], p["sl"], p["tp"]
+            hs = l <= sl if side == 1 else h >= sl
+            ht = h >= tp if side == 1 else l <= tp
+            if not (hs or ht):
+                remaining.append(p)
+                continue
+            # Adverse-first if both levels hit in one minute; SL gaps at open.
+            price = (min(o,sl) if side == 1 else max(o,sl)) if hs else tp
+            ex = price*(1-side*SLIP)
+            net = p["qty"]*side*(ex-p["entry"])-NOTIONAL*FEE-p["qty"]*ex*FEE
+            closed.append((key, dict(p, exit_time=t, exit=ex, net=net, reason="SL" if hs else "TP")))
+        state["positions"][key] = remaining
+    for tf in FRAMES:
+        append_bar(state["frames"][str(tf)],tf,row)
+    state["price"] = c
+    state["cursor"] = t+MINUTE
+    return closed
+
+
+def open_db(path):
+    db = sqlite3.connect(path, timeout=10)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS state(symbol TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS deals(id INTEGER PRIMARY KEY, symbol TEXT NOT NULL,
+        portfolio TEXT NOT NULL, entry_time INTEGER NOT NULL, exit_time INTEGER NOT NULL,
+        side INTEGER NOT NULL, net REAL NOT NULL, payload TEXT NOT NULL,
+        UNIQUE(symbol, portfolio, entry_time, side));
+      CREATE INDEX IF NOT EXISTS deals_portfolio_exit ON deals(portfolio, exit_time DESC, id DESC);
+    """)
+    return db
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",",":"))
+
+
+def read_state(db, symbol):
+    result = db.execute("SELECT payload FROM state WHERE symbol=?", (symbol,)).fetchone()
+    if not result:
+        return None
+    state = json.loads(result[0])
+    if state.get("schema") != SCHEMA:
+        raise ValueError("unsupported state schema")
+    return state
+
+
+def save_state(db, symbol, state, deals):
+    # Cursor and trade history commit together; restart cannot duplicate a fill.
+    with db:
+        for key,p in deals:
+            db.execute("INSERT INTO deals(symbol,portfolio,entry_time,exit_time,side,net,payload) VALUES(?,?,?,?,?,?,?)",
+                       (symbol,key,p["entry_time"],p["exit_time"],p["side"],p["net"],encode(p)))
+        db.execute("INSERT INTO state(symbol,payload) VALUES(?,?) ON CONFLICT(symbol) DO UPDATE SET payload=excluded.payload",
+                   (symbol,encode(state)))
+
+
+def view(symbol,p,mark=None):
+    result = {k:p[k] for k in ("entry_time","entry","sl","tp")}
+    result.update(symbol=symbol,side="LONG" if p["side"] == 1 else "SHORT")
+    if mark is not None:
+        result.update(mark=mark,net=p["qty"]*p["side"]*(mark-p["entry"])-NOTIONAL*FEE-p["qty"]*mark*FEE)
+    else:
+        result.update({k:p[k] for k in ("exit_time","exit","net","reason")})
+    return result
+
+
+def report(db, now):
+    states = {s:read_state(db,s) for s in SYMBOLS}
+    symbols = [{"symbol":s,"cursor":p["cursor"] if p else None,
+                "ready":bool(p and p["cursor"] >= p["trade_after"] and 0 <= now-p["cursor"] <= 180_000)}
+               for s,p in states.items()]
+    portfolios = []
+    for key,mode,tf,direction in PORTFOLIOS:
+        n,w,booked,profits,losses = db.execute(
+            "SELECT count(*), coalesce(sum(net>0),0), coalesce(sum(net),0), "
+            "coalesce(sum(CASE WHEN net>0 THEN net ELSE 0 END),0), "
+            "coalesce(sum(CASE WHEN net<0 THEN -net ELSE 0 END),0) FROM deals WHERE portfolio=?", (key,)).fetchone()
+        positions = [view(s,p,state["price"]) for s,state in states.items() if state
+                     for p in state["positions"][key]]
+        history = [view(s,json.loads(raw)) for s,raw in db.execute(
+            "SELECT symbol,payload FROM deals WHERE portfolio=? ORDER BY exit_time DESC,id DESC LIMIT 30",(key,))]
+        floating = sum(p["net"] for p in positions)
+        portfolios.append(dict(id=key,mode=mode,tf=tf,direction=direction,initial=INITIAL,
+            booked=booked,floating=floating,equity=INITIAL+booked+floating,margin=len(positions)*MARGIN,
+            trades=n,wins=w,win_rate=100*w/n if n else None,pf=profits/losses if losses else None,
+            positions=positions,history=history))
+    return dict(schema=SCHEMA,state="ok" if all(s["ready"] for s in symbols) else "degraded",
+                timestamp=now//1000,source="Binance USDT-M public klines",paper_only=True,
+                symbols=symbols,portfolios=portfolios)
+
+
+def publish(snapshot):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=REPORT_DIR, delete=False) as f:
+            temp = Path(f.name)
+            f.write(encode(snapshot))
+            f.flush()
+            os.fsync(f.fileno())
+        temp.chmod(0o644)
+        os.replace(temp, REPORT_DIR/"status.json")
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def run():
+    # The only writable mounts are this module's private state and public report.
+    os.umask(0o077)
+    with (STATE_DIR/"worker.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_loop()
+
+
+def run_loop():
+    db = open_db(STATE_DIR/"rangebreak.sqlite3")
+    while True:
+        delay = 20
+        try:
+            now = public_json("/fapi/v1/time")["serverTime"]
+            if type(now) is not int or abs(now-int(time.time()*1000)) > 120_000:
+                raise ValueError("clock skew")
+            stop = (now-5000)//MINUTE*MINUTE
+            for symbol in SYMBOLS:
+                try:
+                    state = read_state(db,symbol)
+                    if state is None:
+                        state = new_state(now)
+                        save_state(db,symbol,state,[])
+                    start = state["cursor"]
+                    end = min(stop,start+1500*MINUTE)
+                    if end <= start:
+                        continue
+                    deals = []
+                    for row in minute_rows(symbol,start,end):
+                        deals.extend(step(state,row))
+                    save_state(db,symbol,state,deals)
+                except RateLimited:
+                    raise
+                except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,sqlite3.Error) as exc:
+                    print(f"{symbol}: {type(exc).__name__}; cursor unchanged on failure",flush=True)
+            publish(report(db,now))
+        except RateLimited:
+            print("Public market data rate limited; pausing",flush=True)
+            delay = 300
+        except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,sqlite3.Error) as exc:
+            print(f"RangeBreak degraded: {type(exc).__name__}",flush=True)
+            delay = 60
+        time.sleep(delay)
+
+
+if __name__ == "__main__":
+    run()
