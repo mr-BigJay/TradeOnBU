@@ -1,6 +1,7 @@
 """Independent, public-data-only paper simulation of the audited A/B baseline."""
 from __future__ import annotations
 
+import fcntl
 import http.client
 import json
 import math
@@ -260,6 +261,12 @@ def publish(snapshot):
 def run():
     # The only writable mounts are this module's private state and public report.
     os.umask(0o077)
+    with (STATE_DIR/"worker.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_loop()
+
+
+def run_loop():
     db = open_db(STATE_DIR/"rangebreak.sqlite3")
     while True:
         delay = 20

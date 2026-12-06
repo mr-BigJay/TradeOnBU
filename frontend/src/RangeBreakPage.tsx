@@ -31,17 +31,16 @@ export function RangeBreakPage() {
   useEffect(()=>{
     let active=true;
     let timer:number|undefined;
-    const controller=new AbortController();
     const update=async()=>{
       try {
-        const d=await apiFetch("/api/gui/rangebreak/report",{signal:controller.signal});
+        const d=await apiFetch("/api/gui/rangebreak/report");
         if(active){setData(d);setError(false);}
       } catch {if(active)setError(true);}
       finally {if(active){setNow(Date.now());timer=window.setTimeout(update,15000);}}
     };
     void update();
     const clock=window.setInterval(()=>setNow(Date.now()),5000);
-    return ()=>{active=false;controller.abort();window.clearTimeout(timer);window.clearInterval(clock);};
+    return ()=>{active=false;window.clearTimeout(timer);window.clearInterval(clock);};
   },[]);
   const fresh=!!data?.timestamp && now/1000-data.timestamp>=-30 && now/1000-data.timestamp<180;
   const online=!error&&fresh&&data?.state==="ok";
@@ -54,9 +53,9 @@ export function RangeBreakPage() {
       <p>هر حساب مستقل با ۱۰٬۰۰۰ تتر فرضی، حجم ثابت ۵۰۰ تتر و نسبت سود به ریسک ۲؛ بدون دسترسی به حساب واقعی. پر شدن سفارش‌ها شبیه‌سازی تاریخی کندل بسته‌شده است. فاندینگ، لیکوییدیشن و محدودیت مارجین واقعی محاسبه نمی‌شوند.</p></header>
     {!!data?.symbols?.length&&<section className="card"><h2>وضعیت داده‌ها</h2><div className="rb-symbols">{data.symbols.map(s=><span key={s.symbol} className={fresh&&s.ready?"rb-gain":"rb-loss"}><bdi>{s.symbol}</bdi> — {fresh&&s.ready?"آماده":"قدیمی / ناقص"}{s.cursor!=null&&<small> {dt(s.cursor)}</small>}</span>)}</div></section>}
     <section className="card"><h2>مقایسه حساب‌های مستقل</h2>
-      <div className="rb-scroll"><table><thead><tr>{["حالت","TF","جهت","سود بسته‌شده","سود شناور","ارزش حساب","معاملات بسته","نرخ برد","PF","باز"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
+      <div className="rb-scroll"><table><thead><tr>{["حالت","TF","جهت","سود بسته‌شده","سود شناور","ارزش حساب","بازده","معاملات بسته","نرخ برد","PF","باز"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
       {portfolios.map(r=><tr key={r.id}><td><button type="button" onClick={()=>{setMode(r.mode);setTf(r.tf);setDirection(r.direction);}}>{r.mode}</button></td><td><bdi>{r.tf/60}H</bdi></td><td><bdi>{r.direction.toUpperCase()}</bdi></td>
-      <td className={tone(r.booked)}>{fmt(r.booked)}</td><td className={tone(r.floating)}>{fmt(r.floating)}</td><td>{fmt(r.equity)}</td><td>{num.format(r.trades)}</td><td>{fmt(r.win_rate)}</td><td>{fmt(r.pf)}</td><td>{num.format(r.positions.length)}</td></tr>)}</tbody></table></div>
+      <td className={tone(r.booked)}>{fmt(r.booked)}</td><td className={tone(r.floating)}>{fmt(r.floating)}</td><td>{fmt(r.equity)}</td><td>{fmt(100*(r.equity-r.initial)/r.initial)}٪</td><td>{num.format(r.trades)}</td><td>{r.win_rate==null?"—":fmt(r.win_rate)+"٪"}</td><td>{fmt(r.pf)}</td><td>{num.format(r.positions.length)}</td></tr>)}</tbody></table></div>
       {!portfolios.length&&<p>هنوز گزارشی دریافت نشده است.</p>}
     </section>
     <section className="card"><h2>جزئیات حساب انتخابی</h2>

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.routes.auth import require_dashboard_access
 
@@ -76,6 +76,16 @@ class Snapshot(Strict):
     paper_only: Literal[True]
     symbols: list[SymbolHealth] = Field(min_length=10,max_length=10)
     portfolios: list[Portfolio] = Field(min_length=18,max_length=18)
+
+    @model_validator(mode="after")
+    def consistent_identities(self):
+        expected = {f"{m}-{t}-{d}" for m in ("A","B") for t in (60,120,240) for d in ("both","long","short")}
+        if {p.id for p in self.portfolios} != expected or len({s.symbol for s in self.symbols}) != 10:
+            raise ValueError("duplicate or missing identities")
+        for p in self.portfolios:
+            if p.id != f"{p.mode}-{p.tf}-{p.direction}" or p.wins > p.trades:
+                raise ValueError("inconsistent portfolio")
+        return self
 
 
 def load_report(path: Path):

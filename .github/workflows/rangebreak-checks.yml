@@ -1,0 +1,67 @@
+name: RangeBreak isolated checks
+on:
+  pull_request:
+    paths:
+      - "integrations/rangebreak/**"
+      - "backend/app/routes/rangebreak_report.py"
+      - "backend/tests/test_rangebreak_report.py"
+      - "backend/app/main.py"
+      - "frontend/src/RangeBreakPage.tsx"
+      - "frontend/src/rangeBreak.css"
+      - "frontend/src/App.tsx"
+      - ".github/workflows/rangebreak-checks.yml"
+permissions:
+  contents: read
+jobs:
+  isolated-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest -v test_worker.py
+        working-directory: integrations/rangebreak
+      - run: docker compose -f integrations/rangebreak/compose.yaml config --quiet
+  backend-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Report access and app import (offline)
+        env:
+          SKIP_CONFIG_GUARD: "1"
+          DISABLE_APP_BACKGROUND: "1"
+          DATABASE_URL: sqlite+aiosqlite:///./data/test_rangebreak.db
+        run: |
+          mkdir -p data
+          python -m pytest -q tests/test_rangebreak_report.py
+          python -c "from app.main import app; assert any(getattr(r,'path',None)=='/api/gui/rangebreak/report' for r in app.routes)"
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
