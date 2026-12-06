@@ -6,6 +6,8 @@ from typing import Any
 
 import httpx
 
+from app.services import ai_switches
+
 OPENAI_RESPONSES = "https://api.openai.com/v1/responses"
 
 
@@ -106,7 +108,8 @@ async def stream_analysis_response(
     *,
     model: str,
     instructions: str,
-    user_input: str,
+    user_input: str | list[dict[str, Any]],
+    scope: ai_switches.Scope = "legacy",
     reasoning_effort: str = "max",
     max_output_tokens: int | None = None,
     timeout: float = 600.0,
@@ -127,6 +130,8 @@ async def stream_analysis_response(
         payload["max_output_tokens"] = int(max_output_tokens)
     text_parts: list[str] = []
     response_obj: dict[str, Any] = {}
+    if not ai_switches.enabled(scope):
+        raise OpenAIResponsesError("ai_disabled", "AI dispatch disabled")
     async with httpx.AsyncClient(timeout=timeout) as client:
         async with client.stream(
             "POST",
