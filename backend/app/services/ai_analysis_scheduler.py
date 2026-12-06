@@ -321,13 +321,25 @@ async def should_run_scheduled(session: AsyncSession) -> bool:
         from app.models import AiAnalysisRun
         runs = (await session.scalars(
             select(AiAnalysisRun).where(AiAnalysisRun.started_at >= close,
-                                        AiAnalysisRun.started_at <= now).limit(2)
+                                        AiAnalysisRun.started_at <= now)
+            .order_by(AiAnalysisRun.started_at, AiAnalysisRun.id).limit(3)
         )).all()
         if not runs:
             return not cfg.last_run_at or _ensure_utc(cfg.last_run_at) < close
-        if len(runs) != 1:
+        # A stale-data failure before inference can precede the first model call.
+        # Keep one data retry and the existing per-slot limit on paid reviews.
+        if len(runs) == 2:
+            first, second = runs
+            if (first.trigger != "scheduled" or first.status != "failed"
+                    or (first.structured or {}).get("analyst_review")
+                    or not (first.error_code in ("market_fetch_failed", "stale_live_price")
+                            or (first.error_code == "analysis_error"
+                                and str(first.error_detail).startswith("invalid_or_stale_")))
+                    or not (second.structured or {}).get("analyst_review")):
+                return False
+        elif len(runs) != 1:
             return False
-        run = runs[0]
+        run = runs[-1]
         if run.trigger != "scheduled" or run.status != "failed" or not run.completed_at:
             return False
         if now < _ensure_utc(run.completed_at) + timedelta(minutes=2):
