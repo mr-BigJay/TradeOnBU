@@ -62,17 +62,61 @@ class RangeBreakTests(unittest.TestCase):
             self.assertEqual(len(w.report(db,t)["portfolios"]),18)
 
     def test_public_data_rejects_gap(self):
-        with patch.object(w,"public_json",return_value=[]):
+        with patch.object(w,"public_json",return_value={"code":0,"data":[]}):
             with self.assertRaises(ValueError):
                 w.minute_rows("BTCUSDT",0,w.MINUTE)
         with self.assertRaises(ValueError):
             w.minute_rows("OTHER",0,w.MINUTE)
 
+    def test_bitunix_contract_reverse_order_and_decimal_volume(self):
+        rows=[dict(time=str(i*w.MINUTE),open="100",high="102",low="98",close="101",
+                   baseVol="0.125",quoteVol="9876") for i in (1,0)]
+        with patch.object(w,"public_json",return_value={"code":0,"data":rows}) as api:
+            self.assertEqual(w.minute_rows("BTCUSDT",0,2*w.MINUTE),
+                             [(0,100,102,98,101,"0.125"),(w.MINUTE,100,102,98,101,"0.125")])
+            api.assert_called_once_with("/api/v1/futures/market/kline",
+                dict(symbol="BTCUSDT",interval="1m",endTime=2*w.MINUTE,limit=2,type="LAST_PRICE"))
+        for bad in ([rows[0],rows[0]], [rows[0],dict(rows[1],baseVol="NaN")],
+                    [rows[0],dict(rows[1],baseVol="-0.1")], [rows[0],dict(rows[1],time=2*w.MINUTE)]):
+            with patch.object(w,"public_json",return_value={"code":0,"data":bad}):
+                with self.assertRaises(ValueError):
+                    w.minute_rows("BTCUSDT",0,2*w.MINUTE)
+        with self.assertRaises(ValueError):
+            w.minute_rows("BTCUSDT",0,201*w.MINUTE)
+
+    def test_exact_decimal_volume_comparison(self):
+        bars=self.bars()
+        for b in bars[:22]:
+            b[5]="0.1"
+        bars[-1][5]="0.100"
+        self.assertIsNone(w.signal(bars))
+        bars[-1][5]="0.10000001"
+        self.assertEqual(w.signal(bars),(1,95,105))
+        f={"bars":[],"partial":None}
+        for i in range(60):
+            w.append_bar(f,60,(i*w.MINUTE,100,102,98,101,"0.1"))
+        self.assertEqual(w.volume(f["bars"][0][5]),w.volume("6"))
+
+    def test_state_source_version_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=w.open_db(Path(tmp)/"test.db")
+            s=w.new_state(10_000_000)
+            s["schema"]=1
+            w.save_state(db,"BTCUSDT",s,[])
+            with self.assertRaises(ValueError):
+                w.read_state(db,"BTCUSDT")
+
+    def test_endpoint_allowlist(self):
+        with patch.object(w.http.client,"HTTPSConnection") as conn:
+            with self.assertRaises(ValueError):
+                w.public_json("/api/v1/futures/trade/place_order")
+            conn.assert_not_called()
+
     def test_aggregation(self):
         f={"bars":[],"partial":None}
         for i in range(60):
             w.append_bar(f,60,(i*w.MINUTE,100,102,98,101,2))
-        self.assertEqual(f["bars"],[[0,100,102,98,101,120]])
+        self.assertEqual(f["bars"],[[0,100,102,98,101,"120"]])
         self.assertIsNone(f["partial"])
 
 

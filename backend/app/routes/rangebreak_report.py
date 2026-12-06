@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.routes.auth import require_dashboard_access
 
 router = APIRouter(prefix="/api/gui/rangebreak", dependencies=[Depends(require_dashboard_access)])
-REPORT = Path("/app/data/rangebreak-report/status.json")
+REPORT = Path("/app/data/rangebreak-bitunix-report/status.json")
 MAX_BYTES = 1024 * 1024
 Symbol = Literal["BTCUSDT","ETHUSDT","BNBUSDT","XRPUSDT","SOLUSDT","TRXUSDT","HYPEUSDT","ZECUSDT","DOGEUSDT","LINKUSDT"]
 
@@ -69,10 +69,10 @@ class SymbolHealth(Strict):
 
 
 class Snapshot(Strict):
-    schema: Literal[1]
+    schema: Literal[2]
     state: Literal["ok","degraded"]
     timestamp: int
-    source: Literal["Binance USDT-M public klines"]
+    source: Literal["Bitunix Futures public klines (baseVol)"]
     paper_only: Literal[True]
     symbols: list[SymbolHealth] = Field(min_length=10,max_length=10)
     portfolios: list[Portfolio] = Field(min_length=18,max_length=18)

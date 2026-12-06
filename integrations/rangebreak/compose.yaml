@@ -12,8 +12,8 @@ services:
     cpus: 0.75
     init: true
     volumes:
-      - ./state:/state
-      - ../../data/rangebreak-report:/report
+      - ./state-bitunix:/state
+      - ../../data/rangebreak-bitunix-report:/report
     logging:
       driver: json-file
       options:
