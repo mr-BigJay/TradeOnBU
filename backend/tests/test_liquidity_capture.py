@@ -27,3 +27,17 @@ def test_collector_without_connection_never_uses_manual_data(tmp_path,monkeypatc
     with pytest.raises(ValueError,match="not configured"):
         asyncio.run(capture.collect(tmp_path,"cycle"))
     assert [p.name for p in tmp_path.iterdir()]==["manual"]
+
+
+def test_private_session_only_imports_coinglass_origins(tmp_path, monkeypatch):
+    file = tmp_path / "session.json"
+    monkeypatch.setenv("LIQUIDITY_COINGLASS_SESSION", str(file))
+    with pytest.raises(ValueError, match="session unavailable"):
+        capture.session_options()
+    file.write_text(json.dumps({
+        "cookies": [{"domain": ".coinglass.com"}, {"domain": "othercoinglass.com"}],
+        "origins": [{"origin": "https://accounts.google.com"}, {"origin": "https://www.coinglass.com"}],
+    }))
+    state = capture.session_options()["storage_state"]
+    assert state["cookies"] == [{"domain": ".coinglass.com"}]
+    assert state["origins"] == [{"origin": "https://www.coinglass.com"}]
