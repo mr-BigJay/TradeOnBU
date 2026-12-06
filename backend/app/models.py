@@ -689,3 +689,18 @@ class HourlyReaction(Base):
     notice: Mapped[str | None] = mapped_column(Text)
     notify_after_ms: Mapped[int] = mapped_column(BigInteger, default=0)
     telegram_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class LiquidityReview(Base):
+    __tablename__ = "liquidity_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slot: Mapped[str] = mapped_column(String(120), unique=True)
+    parent_id: Mapped[int | None] = mapped_column(index=True)
+    bundle: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(30), default="running")
+    body: Mapped[dict] = mapped_column(JSON, default=dict)
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    latency_ms: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

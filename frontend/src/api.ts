@@ -38,7 +38,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, timeoutMs =
   if (csrf) headers.set("X-CSRF-Token", csrf);
   const legacy = getApiKey();
   if (legacy) headers.set("X-API-Key", legacy);
-  if (!headers.has("Content-Type") && init.body) {
+  if (!headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
 

@@ -20,6 +20,7 @@ from app.db import SessionLocal, get_db, init_db
 from app.middleware.session_security import SessionSecurityMiddleware
 from app.routes import bitunix_dashboard as bitunix_dashboard_routes
 from app.routes import gold_report
+from app.routes import liquidity_inputs
 from app.routes import behdark as behdark_routes
 from app.routes import daily_outlook as daily_outlook_routes
 from app.routes import auth as auth_routes
@@ -92,6 +93,8 @@ async def lifespan(app: FastAPI):
             max_instances=1,
             coalesce=True,
         )
+        from app.services.liquidity_worker import tick as liquidity_tick
+        scheduler.add_job(liquidity_tick, "interval", seconds=60, id="liquidity_intelligence", max_instances=1, coalesce=True)
         scheduler.start()
         asyncio.create_task(worker.run_cycle())
         get_telegram_coordinator().start()
@@ -260,6 +263,7 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.include_router(bitunix_dashboard_routes.router)
 app.include_router(behdark_routes.router)
 app.include_router(gold_report.router)
+app.include_router(liquidity_inputs.router)
 app.include_router(daily_outlook_routes.router)
 app.include_router(auth_routes.router)
 app.include_router(settings_gui_routes.router)

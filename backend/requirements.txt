@@ -19,3 +19,4 @@ matplotlib==3.9.2
 mplfinance==0.12.10b0
 pandas==2.2.3
 websockets==14.1
+playwright==1.56.0
