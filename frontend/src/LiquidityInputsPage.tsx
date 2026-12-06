@@ -1,3 +1,4 @@
+import { LiquidityControls } from "./LiquidityControls";
 import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
 
@@ -16,7 +17,7 @@ export function LiquidityInputsPage() {
   const [busy, setBusy] = useState(false);
   useEffect(() => { apiFetch("/api/gui/liquidity/inputs/latest").then(setBundle).catch(e => setError(String(e))); }, []);
   return <section className="card" dir="rtl"><h1>هوش نقدینگی</h1>
-    <p>اجرای AI و معامله غیرفعال است.</p>
+    <LiquidityControls />
     <form onSubmit={async e => {
       e.preventDefault();
       const form = e.currentTarget;
