@@ -23,3 +23,10 @@ entries for the same candle. A confirmed entry goes through the existing Paper
 wallet, quote freshness, fill range and risk checks. Disable liquidity in its
 settings to stop new analysis and entries. Existing Paper positions continue
 under their normal management. The module does not submit exchange orders.
+
+For pages requiring sign-in, a dedicated interactive browser session can be
+created once by the account owner. Set LIQUIDITY_COINGLASS_SESSION to the
+container path of a privately mounted, read-only Playwright storage-state file.
+The collector imports only CoinGlass cookies and origin storage. With no file
+configured it uses a guest context. Renew the session interactively when it
+expires. Keep the file outside the repository and restrict filesystem access.
