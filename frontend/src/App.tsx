@@ -1,3 +1,4 @@
+import { LiquidityInputsPage } from "./LiquidityInputsPage";
 import { GoldReportPage } from "./GoldReportPage";
 import { BehDarkPage } from "./BehDarkPage";
 import { BitunixAccountPage } from "./BitunixAccountPage";
@@ -10,7 +11,7 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "liquidity" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
 type NavItem = { id: Page; label: string; short: string };
 
@@ -23,6 +24,7 @@ const NAV: NavItem[] = [
 ];
 
 const MENU: NavItem[] = [
+  { id: "liquidity", label: "هوش نقدینگی", short: "LI" },
   { id: "gold", label: "ربات طلای آلپاری", short: "Au" },
   { id: "bitunix", label: "حساب Bitunix", short: "💼" },
   { id: "chatgpt", label: "ChatGPT", short: "🤖" },
@@ -161,6 +163,7 @@ export default function App() {
             </nav>
           </section>
         )}
+        {page === "liquidity" && <LiquidityInputsPage />}
         {page === "gold" && <GoldReportPage />}
         {page === "behdark" && <BehDarkPage />}
         {page === "bitunix" && <BitunixAccountPage />}
