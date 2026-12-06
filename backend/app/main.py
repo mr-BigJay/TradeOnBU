@@ -93,6 +93,8 @@ async def lifespan(app: FastAPI):
             max_instances=1,
             coalesce=True,
         )
+        from app.services.liquidity_worker import tick as liquidity_tick
+        scheduler.add_job(liquidity_tick, "interval", seconds=60, id="liquidity_intelligence", max_instances=1, coalesce=True)
         scheduler.start()
         asyncio.create_task(worker.run_cycle())
         get_telegram_coordinator().start()
