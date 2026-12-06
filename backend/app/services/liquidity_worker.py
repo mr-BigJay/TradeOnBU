@@ -104,7 +104,8 @@ async def paper_entry(session, setup, run_id, parent_id):
 
 
 async def _run(session, manual):
-    from app.routes.liquidity_inputs import ROOT, latest
+    from app.routes.liquidity_inputs import ROOT
+    from app.services.liquidity_capture import collect
     now = datetime.now(timezone.utc)
     local = now.astimezone(ZoneInfo("Asia/Tehran"))
     parent = await session.scalar(select(Review).where(Review.parent_id.is_(None),
@@ -112,10 +113,9 @@ async def _run(session, manual):
     start = int(await get_plain(session, "liquidity", "start_hour", "8"))
     interval = int(await get_plain(session, "liquidity", "interval_hours", "12"))
     primary = manual or (local.hour-start) % interval == 0
-    bundle = latest()
-    if not bundle:
-        return
-    if primary and await session.scalar(select(Review.id).where(Review.slot == "primary:"+bundle["id"])):
+    cycle = local.replace(minute=0, second=0, microsecond=0).isoformat()
+    primary_slot = "auto:" + cycle
+    if primary and await session.scalar(select(Review.id).where(Review.slot == primary_slot)):
         if manual:
             return
         primary = False
@@ -130,19 +130,21 @@ async def _run(session, manual):
             parent.status = "expired"
             await session.commit()
             return
-    market = await market_context()
-    close_ms = market["1h"][-1]["time_ms"] + HOUR
+    market = None
+    key = primary_slot
     if not primary:
+        market = await market_context()
+        close_ms = market["1h"][-1]["time_ms"] + HOUR
+        key = f"hour:{parent.id}:{close_ms}"
         created = parent.created_at.replace(tzinfo=timezone.utc) if parent.created_at.tzinfo is None else parent.created_at
         if close_ms <= created.timestamp()*1000:
             return
-    key = "primary:"+bundle["id"] if primary else f"hour:{parent.id}:{close_ms}"
     if await session.scalar(select(Review.id).where(Review.slot == key)):
         return
     model = await get_plain(session, "liquidity", "primary_model" if primary else "hourly_model",
                             "gpt-6.2-sol" if primary else "gpt-6.1-terra")
     row = Review(slot=key, parent_id=None if primary else parent.id, model=model,
-                 bundle=bundle["id"] if primary else parent.bundle)
+                 bundle="" if primary else parent.bundle)
     session.add(row)
     try:
         await session.commit()
@@ -151,6 +153,10 @@ async def _run(session, manual):
         return
     started = time.monotonic()
     try:
+        if primary:
+            bundle = await collect(ROOT, primary_slot)
+            row.bundle = bundle["id"]
+            market = await market_context()
         token = await credentials(session)
         if model not in await model_ids(token):
             raise ValueError("model_unavailable")
