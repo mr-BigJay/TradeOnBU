@@ -86,6 +86,27 @@ async def capture_page(context, source, target):
         await page.close()
 
 
+def session_options():
+    """Only import CoinGlass state, even after an OAuth login on another origin."""
+    from urllib.parse import urlsplit
+
+    path = os.getenv("LIQUIDITY_COINGLASS_SESSION")
+    if not path:
+        return {}
+    try:
+        state = json.loads(Path(path).read_text())
+        def allowed(host):
+            host = (host or "").lower().lstrip(".")
+            return host == "coinglass.com" or host.endswith(".coinglass.com")
+        cookies = [c for c in state["cookies"] if allowed(c["domain"])]
+        origins = [o for o in state["origins"] if allowed(urlsplit(o["origin"]).hostname)]
+        if not (cookies or origins):
+            raise ValueError()
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("CoinGlass session unavailable; renew the private browser session") from exc
+    return {"storage_state": {"cookies": cookies, "origins": origins}}
+
+
 async def collect(root: Path, slot: str):
     """Atomic publication, including reuse after a restart before review creation."""
     ident = uuid.uuid5(uuid.NAMESPACE_URL, "tradeonbu:coinglass:"+slot).hex
@@ -104,7 +125,7 @@ async def collect(root: Path, slot: str):
             browser = await pw.chromium.connect(endpoint, timeout=15000)
             try:
                 context = await browser.new_context(locale="en-US", timezone_id="UTC",
-                                                    viewport={"width":1920,"height":1200})
+                                                    viewport={"width":1920,"height":1200}, **session_options())
                 results = await asyncio.gather(*(capture_page(context,k,stage/k) for k in PAGES),
                                                return_exceptions=True)
                 for result in results:
