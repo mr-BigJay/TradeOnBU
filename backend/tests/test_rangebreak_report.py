@@ -40,9 +40,15 @@ def test_worker_snapshot_roundtrip(tmp_path):
     p = tmp_path/"status.json"
     p.write_text(json.dumps(snapshot))
     parsed = load_report(p)
+    assert parsed["schema"] == 2
+    assert parsed["source"] == "Bitunix Futures public klines (baseVol)"
     assert parsed["paper_only"] is True
     assert len(parsed["portfolios"]) == 18
     assert all(x["trades"] == 0 for x in parsed["portfolios"])
+    old = dict(snapshot, schema=1, source="Binance USDT-M public klines")
+    p.write_text(json.dumps(old))
+    with pytest.raises(ValueError):
+        load_report(p)
     snapshot["portfolios"][0]["id"] = snapshot["portfolios"][1]["id"]
     p.write_text(json.dumps(snapshot))
     with pytest.raises(ValueError):

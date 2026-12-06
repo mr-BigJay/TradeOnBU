@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+from decimal import Decimal, InvalidOperation
 import http.client
 import json
 import math
@@ -22,7 +23,10 @@ SLIP = 0.0002
 NOTIONAL = 500.0
 MARGIN = 50.0
 INITIAL = 10_000.0
-SCHEMA = 1
+SCHEMA = 2
+SOURCE = "Bitunix Futures public klines (baseVol)"
+PAGE_LIMIT = 200
+REQUEST_INTERVAL = 0.25
 STATE_DIR = Path("/state")
 REPORT_DIR = Path("/report")
 PORTFOLIOS = tuple((f"{mode}-{tf}-{direction}", mode, tf, direction)
@@ -35,12 +39,12 @@ class RateLimited(Exception):
 
 def public_json(path, params=None):
     """Fixed host/path, TLS verification, GET only, no redirects, no credentials."""
-    if path not in ("/fapi/v1/time", "/fapi/v1/klines"):
+    if path != "/api/v1/futures/market/kline":
         raise ValueError("unapproved endpoint")
-    conn = http.client.HTTPSConnection("fapi.binance.com", timeout=15, context=ssl.create_default_context())
+    conn = http.client.HTTPSConnection("fapi.bitunix.com", timeout=15, context=ssl.create_default_context())
     try:
         conn.request("GET", path + ("?" + urlencode(params) if params else ""),
-                     headers={"Accept": "application/json", "User-Agent": "TradeOnBU-RangeBreak-Paper/1"})
+                     headers={"Accept": "application/json", "User-Agent": "TradeOnBU-RangeBreak-Paper/2"})
         response = conn.getresponse()
         if response.status in (418, 429):
             raise RateLimited()
@@ -54,38 +58,57 @@ def public_json(path, params=None):
         conn.close()
 
 
+def volume(value):
+    """Preserve base-coin volume exactly across aggregation and restarts."""
+    if isinstance(value, bool) or len(str(value)) > 64:
+        raise ValueError("invalid base volume")
+    try:
+        v = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("invalid base volume") from exc
+    if not v.is_finite() or v < 0 or v > Decimal("1e20") or v.as_tuple().exponent < -18:
+        raise ValueError("invalid base volume")
+    return v
+
+
 def minute_rows(symbol, start, stop):
-    """Inclusive start, exclusive stop. Require an unbroken range of closed minutes."""
-    if symbol not in SYMBOLS or start % MINUTE or stop % MINUTE or not 0 < (stop-start)//MINUTE <= 1500:
+    """Inclusive start, exclusive stop. Reject gaps, duplicates and unexpected bars."""
+    if symbol not in SYMBOLS or start % MINUTE or stop % MINUTE or not 0 < (stop-start)//MINUTE <= PAGE_LIMIT:
         raise ValueError("invalid market range")
-    raw = public_json("/fapi/v1/klines", dict(symbol=symbol, interval="1m",
-                      startTime=start, endTime=stop-1, limit=(stop-start)//MINUTE))
+    obj = public_json("/api/v1/futures/market/kline", dict(symbol=symbol, interval="1m",
+                      endTime=stop, limit=(stop-start)//MINUTE, type="LAST_PRICE"))
+    if not isinstance(obj, dict) or obj.get("code") != 0:
+        msg = str(obj.get("msg", "")) if isinstance(obj, dict) else ""
+        if any(s in msg.lower() for s in ("rate limit", "too many", "frequency")):
+            raise RateLimited()
+        raise ValueError("Bitunix API error")
+    raw = obj.get("data")
     if not isinstance(raw, list) or len(raw) != (stop-start)//MINUTE:
         raise ValueError("incomplete market data")
     result = []
-    for i, row in enumerate(raw):
-        t = start + i*MINUTE
-        if not isinstance(row, list) or len(row) < 9 or row[0] != t or row[6] != t+MINUTE-1:
-            raise ValueError("noncontiguous market data")
-        o,h,l,c = map(float,row[1:5])
-        n = row[8]
+    for row in raw:
+        if not isinstance(row, dict):
+            raise ValueError("invalid candle")
+        t = int(row["time"])
+        o,h,l,c = (float(row[k]) for k in ("open","high","low","close"))
+        v = volume(row["baseVol"])
         if not all(math.isfinite(x) and x > 0 for x in (o,h,l,c)) or not l <= min(o,c) <= max(o,c) <= h:
             raise ValueError("invalid price")
-        if type(n) is not int or n < 0:
-            raise ValueError("invalid trade count")
-        result.append((t,o,h,l,c,n))
+        result.append((t,o,h,l,c,str(v)))
+    result.sort(key=lambda r:r[0])
+    if any(row[0] != start+i*MINUTE for i,row in enumerate(result)):
+        raise ValueError("noncontiguous market data")
     return result
 
 
 def signal(bars):
-    """24 completed bars; the first 22 determine range and mean trade count."""
+    """24 completed bars; the first 22 determine range and mean base-coin volume (Bitunix baseVol)."""
     if len(bars) != 24:
         return None
     prior, last = bars[:-2], bars[-1]
     support = min(b[3] for b in prior)
     resistance = max(b[2] for b in prior)
-    mean_count = sum(b[5] for b in prior) / 22
-    if last[5] <= mean_count:
+    if volume(last[5])*22 <= sum(volume(b[5]) for b in prior):
         return None
     if last[4] > resistance:
         return 1, support, resistance
@@ -111,11 +134,11 @@ def append_bar(frame, tf, row):
     if p is None:
         if t != bucket:
             raise ValueError("partial bar started out of alignment")
-        p = [bucket,o,h,l,c,n]
+        p = [bucket,o,h,l,c,str(volume(n))]
     else:
         if p[0] != bucket:
             raise ValueError("unexpected bar boundary")
-        p = [bucket,p[1],max(p[2],h),min(p[3],l),c,p[5]+n]
+        p = [bucket,p[1],max(p[2],h),min(p[3],l),c,str(volume(p[5])+volume(n))]
     if t+MINUTE == bucket+width:
         frame["bars"] = (frame["bars"]+[p])[-24:]
         frame["partial"] = None
@@ -239,7 +262,7 @@ def report(db, now):
             trades=n,wins=w,win_rate=100*w/n if n else None,pf=profits/losses if losses else None,
             positions=positions,history=history))
     return dict(schema=SCHEMA,state="ok" if all(s["ready"] for s in symbols) else "degraded",
-                timestamp=now//1000,source="Binance USDT-M public klines",paper_only=True,
+                timestamp=now//1000,source=SOURCE,paper_only=True,
                 symbols=symbols,portfolios=portfolios)
 
 
@@ -267,14 +290,14 @@ def run():
 
 
 def run_loop():
-    db = open_db(STATE_DIR/"rangebreak.sqlite3")
+    db = open_db(STATE_DIR/"rangebreak-bitunix.sqlite3")
     while True:
         delay = 20
         try:
-            now = public_json("/fapi/v1/time")["serverTime"]
-            if type(now) is not int or abs(now-int(time.time()*1000)) > 120_000:
-                raise ValueError("clock skew")
+            # Bitunix Kline uses exclusive UTC endTime. Host clock must be NTP-synced.
+            now = int(time.time()*1000)
             stop = (now-5000)//MINUTE*MINUTE
+            catching_up = False
             for symbol in SYMBOLS:
                 try:
                     state = read_state(db,symbol)
@@ -282,18 +305,23 @@ def run_loop():
                         state = new_state(now)
                         save_state(db,symbol,state,[])
                     start = state["cursor"]
-                    end = min(stop,start+1500*MINUTE)
+                    end = min(stop,start+PAGE_LIMIT*MINUTE)
                     if end <= start:
                         continue
+                    # Stay below the documented 10 requests/sec/IP limit.
+                    time.sleep(REQUEST_INTERVAL)
                     deals = []
                     for row in minute_rows(symbol,start,end):
                         deals.extend(step(state,row))
                     save_state(db,symbol,state,deals)
+                    catching_up |= end < stop
                 except RateLimited:
                     raise
                 except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,sqlite3.Error) as exc:
                     print(f"{symbol}: {type(exc).__name__}; cursor unchanged on failure",flush=True)
-            publish(report(db,now))
+            publish(report(db,int(time.time()*1000)))
+            if catching_up:
+                delay = 5
         except RateLimited:
             print("Public market data rate limited; pausing",flush=True)
             delay = 300

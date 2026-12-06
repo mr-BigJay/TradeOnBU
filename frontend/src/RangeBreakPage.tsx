@@ -47,10 +47,10 @@ export function RangeBreakPage() {
   const portfolios=data?.portfolios??[];
   const p=portfolios.find(x=>x.mode===mode&&x.tf===tf&&x.direction===direction);
   return <section className="rb-page" dir="rtl">
-    <header className="card"><h1>RangeBreak A/B</h1><p>ربات شکست محدوده · ۱۰ ارز · Binance Futures عمومی · فقط معاملات آزمایشی</p>
+    <header className="card"><h1>RangeBreak A/B</h1><p>ربات شکست محدوده · ۱۰ ارز · Bitunix Futures عمومی · معیار حجم baseVol · فقط معاملات آزمایشی</p>
       <strong className={online?"rb-gain":"rb-loss"}>{error?"خطای دریافت گزارش":!data?"در حال دریافت":data.state==="waiting"?"در انتظار راه‌اندازی ربات":!fresh?"گزارش قدیمی":online?"گزارش به‌روز":"در حال گرم‌شدن / داده ناقص"}</strong>
       {data?.timestamp&&<p>آخرین گزارش: {dt(data.timestamp*1000)}</p>}
-      <p>هر حساب مستقل با ۱۰٬۰۰۰ تتر فرضی، حجم ثابت ۵۰۰ تتر و نسبت سود به ریسک ۲؛ بدون دسترسی به حساب واقعی. پر شدن سفارش‌ها شبیه‌سازی تاریخی کندل بسته‌شده است. فاندینگ، لیکوییدیشن و محدودیت مارجین واقعی محاسبه نمی‌شوند.</p></header>
+      <p>هر حساب مستقل با ۱۰٬۰۰۰ تتر فرضی، حجم ثابت ۵۰۰ تتر و نسبت سود به ریسک ۲؛ بدون دسترسی به حساب واقعی. پر شدن سفارش‌ها شبیه‌سازی تاریخی کندل بسته‌شده است. فاندینگ، لیکوییدیشن و محدودیت مارجین واقعی محاسبه نمی‌شوند. نتایج نسخه قبلی Binance به این نسخه قابل تعمیم نیست؛ بک‌تست مستقل Bitunix هنوز انجام نشده است.</p></header>
     {!!data?.symbols?.length&&<section className="card"><h2>وضعیت داده‌ها</h2><div className="rb-symbols">{data.symbols.map(s=><span key={s.symbol} className={fresh&&s.ready?"rb-gain":"rb-loss"}><bdi>{s.symbol}</bdi> — {fresh&&s.ready?"آماده":"قدیمی / ناقص"}{s.cursor!=null&&<small> {dt(s.cursor)}</small>}</span>)}</div></section>}
     <section className="card"><h2>مقایسه حساب‌های مستقل</h2>
       <div className="rb-scroll"><table><thead><tr>{["حالت","TF","جهت","سود بسته‌شده","سود شناور","ارزش حساب","بازده","معاملات بسته","نرخ برد","PF","باز"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
