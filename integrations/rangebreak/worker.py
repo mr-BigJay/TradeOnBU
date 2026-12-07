@@ -33,6 +33,11 @@ PORTFOLIOS = tuple((f"{mode}-{tf}-{direction}", mode, tf, direction)
                    for mode in ("A", "B") for tf in FRAMES for direction in DIRECTIONS)
 
 
+EMA_TRIAL = os.environ.get("RANGEBREAK_EMA_TRIAL") == "1"
+if EMA_TRIAL:
+    PORTFOLIOS = tuple(p for p in PORTFOLIOS if p[2:] == (60, "both"))
+
+
 class CandleError(ValueError):
     """Safe diagnostic containing only validation context."""
 
@@ -144,7 +149,7 @@ def signal(bars):
 def new_state(now):
     # Warm up from an aligned 4H boundary, without creating historical trades.
     boundary = now // (240*MINUTE) * (240*MINUTE)
-    return dict(schema=SCHEMA, cursor=boundary-25*240*MINUTE,
+    return dict(schema=SCHEMA, cursor=boundary-(50 if EMA_TRIAL else 25)*240*MINUTE,
                 trade_after=(now//MINUTE+1)*MINUTE,
                 frames={str(tf): {"bars": [], "partial": None} for tf in FRAMES},
                 positions={key: [] for key, *_ in PORTFOLIOS}, price=None)
@@ -181,7 +186,15 @@ def step(state, row):
             if t % (tf*MINUTE) == 0:
                 bars = state["frames"][str(tf)]["bars"]
                 if bars and bars[-1][0] == t-tf*MINUTE:
-                    candidates[tf] = signal(bars)
+                    candidate = signal(bars)
+                    if EMA_TRIAL:
+                        ema = state.get("ema50")
+                        completed = state["frames"]["240"]["bars"]
+                        if tf != 60 or ema is None or not completed or not candidate:
+                            continue
+                        if candidate[0] * (completed[-1][4] - ema) <= 0:
+                            continue
+                    candidates[tf] = candidate
     closed = []
     for key, mode, tf, direction in PORTFOLIOS:
         positions = state["positions"][key]
@@ -211,6 +224,16 @@ def step(state, row):
         state["positions"][key] = remaining
     for tf in FRAMES:
         append_bar(state["frames"][str(tf)],tf,row)
+    if EMA_TRIAL and (t + MINUTE) % (240 * MINUTE) == 0:
+        ema = state.get("ema50")
+        if ema is None:
+            seed = state.setdefault("ema_seed", [])
+            seed.append(c)
+            if len(seed) == 50:
+                state["ema50"] = sum(seed) / 50
+                del state["ema_seed"]
+        else:
+            state["ema50"] = ema + (2 / 51) * (c - ema)
     state["price"] = c
     state["cursor"] = t+MINUTE
     return closed
@@ -268,7 +291,7 @@ def view(symbol,p,mark=None):
 def report(db, now):
     states = {s:read_state(db,s) for s in SYMBOLS}
     symbols = [{"symbol":s,"cursor":p["cursor"] if p else None,
-                "ready":bool(p and p["cursor"] >= p["trade_after"] and 0 <= now-p["cursor"] <= 180_000)}
+                "ready":bool(p and (not EMA_TRIAL or p.get("ema50") is not None) and p["cursor"] >= p["trade_after"] and 0 <= now-p["cursor"] <= 180_000)}
                for s,p in states.items()]
     portfolios = []
     for key,mode,tf,direction in PORTFOLIOS:
