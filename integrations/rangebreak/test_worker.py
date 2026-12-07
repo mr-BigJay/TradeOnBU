@@ -95,6 +95,28 @@ class RangeBreakTests(unittest.TestCase):
             with self.assertRaisesRegex(w.CandleError,"previous close"):
                 w.minute_rows("BTCUSDT",w.MINUTE,3*w.MINUTE)
 
+    def test_ema_trial_uses_last_closed_bar_for_direction(self):
+        for close, allowed in ((99, False), (100, False), (101, True)):
+            state,t = self.state()
+            state["ema50"] = 100
+            state["frames"]["240"]["bars"] = [[t-240*w.MINUTE,100,101,99,close,"1"]]
+            with patch.object(w,"EMA_TRIAL",True):
+                w.step(state,(t,107,108,106,107,1))
+            self.assertEqual(bool(state["positions"]["B-60-both"]), allowed)
+
+    def test_ema_trial_seeds_only_at_four_hour_close(self):
+        with patch.object(w, "EMA_TRIAL", True):
+            state = w.new_state(240 * w.MINUTE * 60)
+            for i in range(50):
+                end = state["cursor"] + 240 * w.MINUTE
+                while state["cursor"] < end:
+                    t = state["cursor"]
+                    w.step(state, (t,100,101,99,100,1))
+                if i < 49:
+                    self.assertNotIn("ema50", state)
+            self.assertEqual(state["ema50"], 100)
+            self.assertNotIn("ema_seed", state)
+
     def test_exact_decimal_volume_comparison(self):
         bars=self.bars()
         for b in bars[:22]:
