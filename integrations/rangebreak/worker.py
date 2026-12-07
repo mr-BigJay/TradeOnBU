@@ -33,6 +33,10 @@ PORTFOLIOS = tuple((f"{mode}-{tf}-{direction}", mode, tf, direction)
                    for mode in ("A", "B") for tf in FRAMES for direction in DIRECTIONS)
 
 
+class CandleError(ValueError):
+    """Safe diagnostic containing only validation context."""
+
+
 class RateLimited(Exception):
     pass
 
@@ -73,31 +77,51 @@ def volume(value):
 
 def minute_rows(symbol, start, stop):
     """Inclusive start, exclusive stop. Reject gaps, duplicates and unexpected bars."""
-    if symbol not in SYMBOLS or start % MINUTE or stop % MINUTE or not 0 < (stop-start)//MINUTE <= PAGE_LIMIT:
+    if symbol not in SYMBOLS or start % MINUTE or stop % MINUTE or not 0 < (stop-start)//MINUTE < PAGE_LIMIT:
         raise ValueError("invalid market range")
     obj = public_json("/api/v1/futures/market/kline", dict(symbol=symbol, interval="1m",
-                      endTime=stop, limit=(stop-start)//MINUTE, type="LAST_PRICE"))
+                      endTime=stop, limit=1+(stop-start)//MINUTE, type="LAST_PRICE"))
     if not isinstance(obj, dict) or obj.get("code") != 0:
         msg = str(obj.get("msg", "")) if isinstance(obj, dict) else ""
         if any(s in msg.lower() for s in ("rate limit", "too many", "frequency")):
             raise RateLimited()
         raise ValueError("Bitunix API error")
     raw = obj.get("data")
-    if not isinstance(raw, list) or len(raw) != (stop-start)//MINUTE:
-        raise ValueError("incomplete market data")
-    result = []
+    expected = 1 + (stop-start)//MINUTE
+    if not isinstance(raw, list) or len(raw) != expected:
+        raise CandleError(f"incomplete page start={start} expected={expected}")
+    indexed = {}
     for row in raw:
-        if not isinstance(row, dict):
-            raise ValueError("invalid candle")
-        t = int(row["time"])
-        o,h,l,c = (float(row[k]) for k in ("open","high","low","close"))
-        v = volume(row["baseVol"])
-        if not all(math.isfinite(x) and x > 0 for x in (o,h,l,c)) or not l <= min(o,c) <= max(o,c) <= h:
-            raise ValueError("invalid price")
-        result.append((t,o,h,l,c,str(v)))
-    result.sort(key=lambda r:r[0])
-    if any(row[0] != start+i*MINUTE for i,row in enumerate(result)):
-        raise ValueError("noncontiguous market data")
+        stamp = row.get("time") if isinstance(row, dict) else None
+        if not str(stamp).isascii() or not str(stamp).isdigit() or len(str(stamp)) > 16:
+            raise CandleError(f"invalid timestamp on page start={start}")
+        t = int(stamp)
+        if t in indexed or not start-MINUTE <= t < stop or t % MINUTE:
+            raise CandleError(f"duplicate or unexpected timestamp={t} page start={start}")
+        indexed[t] = row
+    result = []
+    previous = None
+    for t in range(start-MINUTE, stop, MINUTE):
+        row = indexed[t]
+        try:
+            o,h,l,c = (Decimal(str(row[k])) for k in ("open","high","low","close"))
+            if not all(x.is_finite() and 0 < float(x) < math.inf for x in (o,h,l,c)):
+                raise ValueError
+            if not l <= c <= h:
+                raise ValueError
+        except (KeyError, InvalidOperation, ValueError, OverflowError):
+            raise CandleError(f"invalid OHLC at time={t}") from None
+        try:
+            v = volume(row.get("baseVol"))
+        except ValueError:
+            raise CandleError(f"invalid baseVol at time={t}") from None
+        if previous is not None:
+            if not l <= o <= h:
+                if o != previous:
+                    raise CandleError(f"open outside range differs from previous close at time={t}")
+                o = min(h, max(l, o))
+            result.append((t,float(o),float(h),float(l),float(c),str(v)))
+        previous = c
     return result
 
 
@@ -305,7 +329,7 @@ def run_loop():
                         state = new_state(now)
                         save_state(db,symbol,state,[])
                     start = state["cursor"]
-                    end = min(stop,start+PAGE_LIMIT*MINUTE)
+                    end = min(stop,start+(PAGE_LIMIT-1)*MINUTE)
                     if end <= start:
                         continue
                     # Stay below the documented 10 requests/sec/IP limit.
@@ -315,6 +339,8 @@ def run_loop():
                         deals.extend(step(state,row))
                     save_state(db,symbol,state,deals)
                     catching_up |= end < stop
+                except CandleError as exc:
+                    print(f"{symbol}: {exc}; cursor unchanged", flush=True)
                 except RateLimited:
                     raise
                 except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,sqlite3.Error) as exc:
