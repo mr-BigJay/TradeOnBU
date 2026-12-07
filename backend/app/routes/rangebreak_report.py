@@ -80,12 +80,21 @@ class Snapshot(Strict):
     @model_validator(mode="after")
     def consistent_identities(self):
         expected = {f"{m}-{t}-{d}" for m in ("A","B") for t in (60,120,240) for d in ("both","long","short")}
+        if isinstance(self, EmaSnapshot):
+            expected = {"A-60-both", "B-60-both"}
         if {p.id for p in self.portfolios} != expected or len({s.symbol for s in self.symbols}) != 10:
             raise ValueError("duplicate or missing identities")
         for p in self.portfolios:
             if p.id != f"{p.mode}-{p.tf}-{p.direction}" or p.wins > p.trades:
                 raise ValueError("inconsistent portfolio")
         return self
+
+
+class EmaSnapshot(Snapshot):
+    portfolios: list[Portfolio] = Field(min_length=2,max_length=2)
+
+
+EMA_REPORT = REPORT.parent.parent / "rangebreak-ema50-report/status.json"
 
 
 def load_report(path: Path):
@@ -98,14 +107,15 @@ def load_report(path: Path):
         raw = stream.read(MAX_BYTES+1)
         if len(raw) > MAX_BYTES:
             raise ValueError("oversized snapshot")
-    return Snapshot.model_validate(json.loads(raw)).model_dump()
+    model = EmaSnapshot if path == EMA_REPORT else Snapshot
+    return model.model_validate(json.loads(raw)).model_dump()
 
 
 @router.get("/report")
-def report(response: Response):
+def report(response: Response, ema: bool = False):
     response.headers["Cache-Control"] = "no-store"
     try:
-        return load_report(REPORT)
+        return load_report(EMA_REPORT if ema else REPORT)
     except FileNotFoundError:
         return {"state":"waiting","paper_only":True}
     except (ValueError,OSError):

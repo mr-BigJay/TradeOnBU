@@ -21,6 +21,11 @@ function Rows({rows,history}:{rows:Trade[];history:boolean}) {
 }
 
 export function RangeBreakPage() {
+  const [ema,setEma]=useState(false);
+  return <><label>حساب‌های نمایشی <select value={ema?"ema":"base"} onChange={e=>setEma(e.target.value==="ema")}><option value="base">پایه</option><option value="ema">آزمون EMA50 چهارساعته · A و B یک‌ساعته</option></select></label><RangeBreakReport key={String(ema)} ema={ema}/></>;
+}
+
+function RangeBreakReport({ema}:{ema:boolean}) {
   const [data,setData]=useState<Snapshot|null>(null);
   const [error,setError]=useState(false);
   const [mode,setMode]=useState<"A"|"B">("A");
@@ -33,7 +38,7 @@ export function RangeBreakPage() {
     let timer:number|undefined;
     const update=async()=>{
       try {
-        const d=await apiFetch("/api/gui/rangebreak/report");
+        const d=await apiFetch(ema?"/api/gui/rangebreak/report?ema=true":"/api/gui/rangebreak/report");
         if(active){setData(d);setError(false);}
       } catch {if(active)setError(true);}
       finally {if(active){setNow(Date.now());timer=window.setTimeout(update,15000);}}
@@ -41,7 +46,7 @@ export function RangeBreakPage() {
     void update();
     const clock=window.setInterval(()=>setNow(Date.now()),5000);
     return ()=>{active=false;window.clearTimeout(timer);window.clearInterval(clock);};
-  },[]);
+  },[ema]);
   const fresh=!!data?.timestamp && now/1000-data.timestamp>=-30 && now/1000-data.timestamp<180;
   const online=!error&&fresh&&data?.state==="ok";
   const portfolios=data?.portfolios??[];
@@ -60,8 +65,8 @@ export function RangeBreakPage() {
     </section>
     <section className="card"><h2>جزئیات حساب انتخابی</h2>
       <div className="rb-controls"><label>حالت <select value={mode} onChange={e=>setMode(e.target.value as "A"|"B")}><option value="A">A — مستقل</option><option value="B">B — یک پوزیشن روی هر ارز</option></select></label>
-      <label>تایم‌فریم <select value={tf} onChange={e=>setTf(Number(e.target.value) as 60|120|240)}>{[60,120,240].map(v=><option key={v} value={v}>{v/60}H</option>)}</select></label>
-      <label>جهت <select value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>
+      <label>تایم‌فریم <select disabled={ema} value={tf} onChange={e=>setTf(Number(e.target.value) as 60|120|240)}>{[60,120,240].map(v=><option key={v} value={v}>{v/60}H</option>)}</select></label>
+      <label>جهت <select disabled={ema} value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>
       {p&&<><div className="rb-metrics">{[["سود بسته‌شده",p.booked],["سود شناور",p.floating],["ارزش حساب",p.equity],["مارجین فرضی درگیر",p.margin]].map(([label,v])=><div key={String(label)}><span>{label}</span><strong><bdi>{fmt(Number(v))} USDT</bdi></strong></div>)}</div>
       <div className="rb-controls"><button type="button" aria-pressed={!history} onClick={()=>setHistory(false)}>پوزیشن‌های باز ({num.format(p.positions.length)})</button><button type="button" aria-pressed={history} onClick={()=>setHistory(true)}>۳۰ معامله آخر</button></div>
       <Rows rows={history?p.history:p.positions} history={history}/></>}
