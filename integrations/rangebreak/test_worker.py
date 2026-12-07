@@ -70,19 +70,30 @@ class RangeBreakTests(unittest.TestCase):
 
     def test_bitunix_contract_reverse_order_and_decimal_volume(self):
         rows=[dict(time=str(i*w.MINUTE),open="100",high="102",low="98",close="101",
-                   baseVol="0.125",quoteVol="9876") for i in (1,0)]
+                   baseVol="0.125",quoteVol="9876") for i in (2,1,0)]
         with patch.object(w,"public_json",return_value={"code":0,"data":rows}) as api:
-            self.assertEqual(w.minute_rows("BTCUSDT",0,2*w.MINUTE),
-                             [(0,100,102,98,101,"0.125"),(w.MINUTE,100,102,98,101,"0.125")])
+            self.assertEqual(w.minute_rows("BTCUSDT",w.MINUTE,3*w.MINUTE),
+                             [(w.MINUTE,100,102,98,101,"0.125"),(2*w.MINUTE,100,102,98,101,"0.125")])
             api.assert_called_once_with("/api/v1/futures/market/kline",
-                dict(symbol="BTCUSDT",interval="1m",endTime=2*w.MINUTE,limit=2,type="LAST_PRICE"))
+                dict(symbol="BTCUSDT",interval="1m",endTime=3*w.MINUTE,limit=3,type="LAST_PRICE"))
         for bad in ([rows[0],rows[0]], [rows[0],dict(rows[1],baseVol="NaN")],
                     [rows[0],dict(rows[1],baseVol="-0.1")], [rows[0],dict(rows[1],time=2*w.MINUTE)]):
-            with patch.object(w,"public_json",return_value={"code":0,"data":bad}):
+            with patch.object(w,"public_json",return_value={"code":0,"data":bad+[rows[2]]}):
                 with self.assertRaises(ValueError):
-                    w.minute_rows("BTCUSDT",0,2*w.MINUTE)
+                    w.minute_rows("BTCUSDT",w.MINUTE,3*w.MINUTE)
         with self.assertRaises(ValueError):
-            w.minute_rows("BTCUSDT",0,201*w.MINUTE)
+            w.minute_rows("BTCUSDT",0,200*w.MINUTE)
+
+    def test_carried_open(self):
+        anchor = dict(time=0,open="99",high="101",low="99",close="101",baseVol="1")
+        bar = dict(anchor,time=w.MINUTE,open="101",high="100",low="98",close="98")
+        next_bar = dict(bar,time=2*w.MINUTE,open="98",low="99",close="100")
+        with patch.object(w,"public_json",return_value={"code":0,"data":[next_bar,bar,anchor]}):
+            self.assertEqual(w.minute_rows("BTCUSDT",w.MINUTE,3*w.MINUTE),
+                             [(w.MINUTE,100,100,98,98,"1"),(2*w.MINUTE,99,100,99,100,"1")])
+            bar["open"]="101.0000000000000001"
+            with self.assertRaisesRegex(w.CandleError,"previous close"):
+                w.minute_rows("BTCUSDT",w.MINUTE,3*w.MINUTE)
 
     def test_exact_decimal_volume_comparison(self):
         bars=self.bars()
