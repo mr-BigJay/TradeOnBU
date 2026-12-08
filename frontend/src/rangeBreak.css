@@ -40,3 +40,21 @@
   .rb-account dl,.rb-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .rb-top { align-items:flex-start; }
 }
+
+.rb-page { grid-template-columns:minmax(320px,1fr) minmax(0,2fr); align-items:start; }
+.rb-primary,.rb-side { display:grid; gap:14px; min-width:0; grid-row:1; }
+.rb-primary { grid-column:2; }
+.rb-side { grid-column:1; }
+.rb-page > details { grid-column:1 / -1; }
+.rb-symbols { grid-template-columns:repeat(auto-fit,minmax(76px,1fr)); gap:7px; }
+.rb-symbols > div { background:#151b27; border:1px solid #323b4d; border-radius:8px; padding:8px 3px; text-align:center; font-size:.8rem; }
+.rb-symbols small.rb-gain { color:#65dbac; }
+.rb-symbols small.rb-loss { color:#ff999b; }
+.rb-side .rb-panel { padding:16px; }
+.rb-side th,.rb-side td { padding:9px 5px; font-size:.81rem; }
+.rb-panel { background:#171d29; border-color:#30394a; }
+.rb-secondary[open] summary { margin-bottom:14px; }
+@media(max-width:900px) {
+  .rb-page { grid-template-columns:minmax(0,1fr); }
+  .rb-primary,.rb-side { grid-column:1; grid-row:auto; }
+}
