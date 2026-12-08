@@ -4,9 +4,13 @@ Description=Publish Alpari simulated silver dashboard report
 [Service]
 Type=oneshot
 User=sp2l
-ExecStart=/usr/bin/python3 -IB /opt/tradeonbu/integrations/silver_report/publish.py
+RuntimeDirectory=sp2l-silver-report
+BindReadOnlyPaths=/opt/tradeonbu/integrations/silver_report:/run/sp2l-silver-report/code
+BindPaths=/opt/tradeonbu/data/sp2l-silver-report:/run/sp2l-silver-report/out
+Environment=SILVER_REPORT_DIR=/run/sp2l-silver-report/out
+ExecStart=/usr/bin/python3 -IB /run/sp2l-silver-report/code/publish.py
 NoNewPrivileges=yes
 PrivateNetwork=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/opt/tradeonbu/data/sp2l-silver-report
+ReadWritePaths=/run/sp2l-silver-report

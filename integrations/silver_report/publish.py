@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 DB = Path("/home/sp2l/silver-observer/observations.db")
-OUT = Path("/opt/tradeonbu/data/sp2l-silver-report/status.json")
+OUT = Path(os.environ.get("SILVER_REPORT_DIR", "/opt/tradeonbu/data/sp2l-silver-report")) / "status.json"
 
 
 def snapshot(db):
