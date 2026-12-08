@@ -21,7 +21,7 @@ function Rows({rows,history}:{rows:Trade[];history:boolean}) {
 }
 
 export function RangeBreakPage() {
-  const [ema,setEma]=useState(false);
+  const [ema,setEma]=useState(true);
   return <div dir="rtl" className="rb-workspace">
     <RangeBreakReport key={String(ema)} ema={ema} setEma={setEma}/>
   </div>;
@@ -61,8 +61,8 @@ function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void
     <header className="rb-top">
       <div><h1 dir="ltr">RangeBreak A/B</h1><p>معاملات آزمایشی · Bitunix Futures</p></div>
       <div className="rb-switch" role="group" aria-label="حساب‌های نمایشی">
-        <button aria-pressed={!ema} onClick={()=>setEma(false)}>حساب‌های پایه</button>
-        <button aria-pressed={ema} onClick={()=>setEma(true)}>آزمون EMA50</button>
+        <button aria-pressed={!ema} onClick={()=>setEma(false)}>مقایسه · بدون فیلتر EMA</button>
+        <button aria-pressed={ema} onClick={()=>setEma(true)}>آزمون اصلی · EMA50</button>
       </div>
     </header>
     <div className="rb-status"><strong className={online?"rb-gain":"rb-muted"}>{error?"خطای دریافت گزارش":!data?"در حال دریافت":data.state==="waiting"?"در انتظار راه‌اندازی":!fresh?"گزارش قدیمی":online?"● گزارش به‌روز":"در حال گرم‌شدن"}</strong>
@@ -70,13 +70,13 @@ function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void
       <span>{ema?"ورود ۱H · فیلتر EMA50 چهارساعته · هر دو جهت":"تایم‌فریم‌های ۱، ۲ و ۴ ساعته"}</span>
     </div>
       </section>
-      <section className="rb-panel"><h2>جزئیات پوزیشن‌ها · حساب {mode}</h2>
+      <section className="rb-panel"><h2>{ema?"آزمون EMA50":"بدون فیلتر EMA"} · حساب {mode} · <bdi>{tf/60}H / {direction.toUpperCase()}</bdi></h2>
       {!ema && <div className="rb-controls"><label>حالت <select value={mode} onChange={e=>setMode(e.target.value as "A"|"B")}><option value="A">A — مستقل</option><option value="B">B — یک پوزیشن روی هر ارز</option></select></label>
       <label>تایم‌فریم <select disabled={ema} value={tf} onChange={e=>setTf(Number(e.target.value) as 60|120|240)}>{[60,120,240].map(v=><option key={v} value={v}>{v/60}H</option>)}</select></label>
       <label>جهت <select disabled={ema} value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>}
         {p ? <>
           <div className="rb-controls"><button aria-pressed={!history} onClick={()=>setHistory(false)}>پوزیشن‌های باز ({num.format(p.positions.length)})</button><button aria-pressed={history} onClick={()=>setHistory(true)}>۳۰ معامله آخر</button></div>
-          <Rows rows={history?p.history:p.positions} history={history}/>
+          {!history && !p.positions.length ? <p>{ema?"در این حسابِ آزمون EMA50 پوزیشن بازی ثبت نشده است. ورود با شکست یک‌ساعته در جهت EMA50 چهارساعته بررسی می‌شود.":"این حسابِ بدون فیلتر EMA پوزیشن بازی ندارد."}</p> : <Rows rows={history?p.history:p.positions} history={history}/>}
         </> : <p>در انتظار اطلاعات حساب</p>}
       </section>
     </div>
@@ -92,7 +92,7 @@ function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void
         {pair.map(r=><tr key={r.id}><td>{r.mode}</td><td>{num.format(r.trades)}</td><td>{r.win_rate==null?"—":fmt(r.win_rate)+"٪"}</td><td>{fmt(r.pf)}</td><td className={tone(r.booked)}>{fmt(r.booked)}</td></tr>)}
       </tbody></table></div></section>
     </aside>
-    {!ema && <details className="rb-panel rb-secondary"><summary>مقایسهٔ کامل حساب‌های پایه</summary>
+    {!ema && <details className="rb-panel rb-secondary"><summary>مقایسهٔ ۱۸ حساب بدون فیلتر EMA</summary>
       <div className="rb-scroll"><table><thead><tr>{["حالت","TF","جهت","سود بسته‌شده","سود شناور","ارزش حساب","بازده","معاملات بسته","نرخ برد","PF","باز"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
       {portfolios.map(r=><tr key={r.id}><td><button type="button" onClick={()=>{setMode(r.mode);setTf(r.tf);setDirection(r.direction);}}>{r.mode}</button></td><td><bdi>{r.tf/60}H</bdi></td><td><bdi>{r.direction.toUpperCase()}</bdi></td>
       <td className={tone(r.booked)}>{fmt(r.booked)}</td><td className={tone(r.floating)}>{fmt(r.floating)}</td><td>{fmt(r.equity)}</td><td>{fmt(100*(r.equity-r.initial)/r.initial)}٪</td><td>{num.format(r.trades)}</td><td>{r.win_rate==null?"—":fmt(r.win_rate)+"٪"}</td><td>{fmt(r.pf)}</td><td>{num.format(r.positions.length)}</td></tr>)}</tbody></table></div>
