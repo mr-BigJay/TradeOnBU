@@ -23,18 +23,11 @@ function Rows({rows,history}:{rows:Trade[];history:boolean}) {
 export function RangeBreakPage() {
   const [ema,setEma]=useState(false);
   return <div dir="rtl" className="rb-workspace">
-    <header className="rb-top">
-      <div><h1 dir="ltr">RangeBreak A/B</h1><p>معاملات آزمایشی · Bitunix Futures</p></div>
-      <div className="rb-switch" role="group" aria-label="حساب‌های نمایشی">
-        <button aria-pressed={!ema} onClick={()=>setEma(false)}>حساب‌های پایه</button>
-        <button aria-pressed={ema} onClick={()=>setEma(true)}>آزمون EMA50</button>
-      </div>
-    </header>
-    <RangeBreakReport key={String(ema)} ema={ema}/>
+    <RangeBreakReport key={String(ema)} ema={ema} setEma={setEma}/>
   </div>;
 }
 
-function RangeBreakReport({ema}:{ema:boolean}) {
+function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void}) {
   const [data,setData]=useState<Snapshot|null>(null);
   const [error,setError]=useState(false);
   const [mode,setMode]=useState<"A"|"B">("A");
@@ -60,32 +53,51 @@ function RangeBreakReport({ema}:{ema:boolean}) {
   const online=!error&&fresh&&data?.state==="ok";
   const portfolios=data?.portfolios??[];
   const p=portfolios.find(x=>x.mode===mode&&x.tf===tf&&x.direction===direction);
+  const pair=portfolios.filter(r=>r.tf===tf&&r.direction===direction);
+  const symbols=data?.symbols??[];
   return <section className="rb-page" dir="rtl">
+    <div className="rb-primary">
+      <section className="rb-panel">
+    <header className="rb-top">
+      <div><h1 dir="ltr">RangeBreak A/B</h1><p>معاملات آزمایشی · Bitunix Futures</p></div>
+      <div className="rb-switch" role="group" aria-label="حساب‌های نمایشی">
+        <button aria-pressed={!ema} onClick={()=>setEma(false)}>حساب‌های پایه</button>
+        <button aria-pressed={ema} onClick={()=>setEma(true)}>آزمون EMA50</button>
+      </div>
+    </header>
     <div className="rb-status"><strong className={online?"rb-gain":"rb-muted"}>{error?"خطای دریافت گزارش":!data?"در حال دریافت":data.state==="waiting"?"در انتظار راه‌اندازی":!fresh?"گزارش قدیمی":online?"● گزارش به‌روز":"در حال گرم‌شدن"}</strong>
       {data?.timestamp && <span>آخرین گزارش · {dt(data.timestamp*1000)}</span>}
       <span>{ema?"ورود ۱H · فیلتر EMA50 چهارساعته · هر دو جهت":"تایم‌فریم‌های ۱، ۲ و ۴ ساعته"}</span>
     </div>
-    {!!data?.symbols?.length && <details className="rb-panel"><summary>وضعیت نمادها · {num.format(fresh&&!error?data.symbols.filter(s=>s.ready).length:0)} از {num.format(data.symbols.length)} آماده</summary>
-      <div className="rb-symbols">{data.symbols.map(s=><div key={s.symbol}><bdi>{s.symbol}</bdi><small>{fresh&&!error&&s.ready?"آماده":"قدیمی / ناقص"} · {s.cursor==null?"—":dt(s.cursor)}</small></div>)}</div>
-    </details>}
-    {ema ? <div className="rb-pair">{portfolios.map(r=><article key={r.id} className="rb-panel rb-account" data-selected={mode===r.mode}>
-      <div className="rb-account-head"><h2>حساب {r.mode}</h2><button aria-pressed={mode===r.mode} onClick={()=>setMode(r.mode)}>{mode===r.mode?"انتخاب‌شده":"مشاهدهٔ جزئیات"}</button></div>
-      <span>ارزش حساب</span><strong className="rb-equity" dir="ltr">{fmt(r.equity)} <small>USDT</small></strong>
-      <dl>{[["بازده",fmt(100*(r.equity-r.initial)/r.initial)+"٪"],["سود بسته‌شده",fmt(r.booked)],["سود شناور",fmt(r.floating)],["پوزیشن باز",num.format(r.positions.length)],["معاملات بسته",num.format(r.trades)],["نرخ برد",r.win_rate==null?"—":fmt(r.win_rate)+"٪"],["ضریب سود",fmt(r.pf)],["مارجین درگیر",fmt(r.margin)]].map(([label,value])=><div key={label}><dt>{label}</dt><dd><bdi>{value}</bdi></dd></div>)}</dl>
-    </article>)}</div> : <section className="rb-panel"><h2>مقایسهٔ حساب‌های پایه</h2>
+      </section>
+      <section className="rb-panel"><h2>جزئیات پوزیشن‌ها · حساب {mode}</h2>
+      {!ema && <div className="rb-controls"><label>حالت <select value={mode} onChange={e=>setMode(e.target.value as "A"|"B")}><option value="A">A — مستقل</option><option value="B">B — یک پوزیشن روی هر ارز</option></select></label>
+      <label>تایم‌فریم <select disabled={ema} value={tf} onChange={e=>setTf(Number(e.target.value) as 60|120|240)}>{[60,120,240].map(v=><option key={v} value={v}>{v/60}H</option>)}</select></label>
+      <label>جهت <select disabled={ema} value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>}
+        {p ? <>
+          <div className="rb-controls"><button aria-pressed={!history} onClick={()=>setHistory(false)}>پوزیشن‌های باز ({num.format(p.positions.length)})</button><button aria-pressed={history} onClick={()=>setHistory(true)}>۳۰ معامله آخر</button></div>
+          <Rows rows={history?p.history:p.positions} history={history}/>
+        </> : <p>در انتظار اطلاعات حساب</p>}
+      </section>
+    </div>
+    <aside className="rb-side">
+      <section className="rb-panel"><h2>حساب‌ها (A/B)</h2>
+        <small><bdi>{tf/60}H · {direction.toUpperCase()}</bdi> · تتر</small>
+        <div className="rb-scroll"><table><thead><tr><th>حساب</th><th>ارزش حساب</th><th>سود شناور</th><th>سود کل</th></tr></thead><tbody>
+          {pair.map(r=><tr key={r.id}><td><button aria-pressed={mode===r.mode} onClick={()=>setMode(r.mode)}>{r.mode}</button></td><td>{fmt(r.equity)}</td><td className={tone(r.floating)}>{fmt(r.floating)}</td><td className={tone(r.equity-r.initial)}>{fmt(r.equity-r.initial)}</td></tr>)}
+        </tbody></table></div>
+      </section>
+      <section className="rb-panel"><h2>وضعیت داده‌ها</h2><div className="rb-symbols">{symbols.map(s=><div key={s.symbol} title={s.cursor==null?"":dt(s.cursor)}><bdi>{s.symbol}</bdi><small className={fresh&&!error&&s.ready?"rb-gain":"rb-loss"}>{fresh&&!error&&s.ready?"● آماده":"● قدیمی / ناقص"}</small></div>)}</div></section>
+      <section className="rb-panel"><h2>خلاصهٔ عملکرد</h2><div className="rb-scroll"><table><thead><tr><th>حساب</th><th>معاملات بسته</th><th>نرخ برد</th><th>PF</th><th>سود بسته‌شده</th></tr></thead><tbody>
+        {pair.map(r=><tr key={r.id}><td>{r.mode}</td><td>{num.format(r.trades)}</td><td>{r.win_rate==null?"—":fmt(r.win_rate)+"٪"}</td><td>{fmt(r.pf)}</td><td className={tone(r.booked)}>{fmt(r.booked)}</td></tr>)}
+      </tbody></table></div></section>
+    </aside>
+    {!ema && <details className="rb-panel rb-secondary"><summary>مقایسهٔ کامل حساب‌های پایه</summary>
       <div className="rb-scroll"><table><thead><tr>{["حالت","TF","جهت","سود بسته‌شده","سود شناور","ارزش حساب","بازده","معاملات بسته","نرخ برد","PF","باز"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
       {portfolios.map(r=><tr key={r.id}><td><button type="button" onClick={()=>{setMode(r.mode);setTf(r.tf);setDirection(r.direction);}}>{r.mode}</button></td><td><bdi>{r.tf/60}H</bdi></td><td><bdi>{r.direction.toUpperCase()}</bdi></td>
       <td className={tone(r.booked)}>{fmt(r.booked)}</td><td className={tone(r.floating)}>{fmt(r.floating)}</td><td>{fmt(r.equity)}</td><td>{fmt(100*(r.equity-r.initial)/r.initial)}٪</td><td>{num.format(r.trades)}</td><td>{r.win_rate==null?"—":fmt(r.win_rate)+"٪"}</td><td>{fmt(r.pf)}</td><td>{num.format(r.positions.length)}</td></tr>)}</tbody></table></div>
       {!portfolios.length&&<p>هنوز گزارشی دریافت نشده است.</p>}
-    </section>}
-    <section className="rb-panel"><h2>جزئیات حساب {p?.mode}</h2>
-      {!ema && <div className="rb-controls"><label>حالت <select value={mode} onChange={e=>setMode(e.target.value as "A"|"B")}><option value="A">A — مستقل</option><option value="B">B — یک پوزیشن روی هر ارز</option></select></label>
-      <label>تایم‌فریم <select disabled={ema} value={tf} onChange={e=>setTf(Number(e.target.value) as 60|120|240)}>{[60,120,240].map(v=><option key={v} value={v}>{v/60}H</option>)}</select></label>
-      <label>جهت <select disabled={ema} value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>}
-      {p&&<>{!ema && <div className="rb-metrics">{[["سود بسته‌شده",p.booked],["سود شناور",p.floating],["ارزش حساب",p.equity],["مارجین فرضی درگیر",p.margin]].map(([label,v])=><div key={String(label)}><span>{label}</span><strong><bdi>{fmt(Number(v))} USDT</bdi></strong></div>)}</div>}
-      <div className="rb-controls"><button type="button" aria-pressed={!history} onClick={()=>setHistory(false)}>پوزیشن‌های باز ({num.format(p.positions.length)})</button><button type="button" aria-pressed={history} onClick={()=>setHistory(true)}>۳۰ معامله آخر</button></div>
-      <Rows rows={history?p.history:p.positions} history={history}/></>}
-    </section>
+    </details>}
     <details className="rb-panel"><summary>شرایط شبیه‌سازی</summary><p>سرمایهٔ آغازین هر حساب ۱۰٬۰۰۰ تتر و ارزش هر معامله ۵۰۰ تتر است. نسبت هدف به ریسک ۲ و معیار حجم baseVol است. اجرا بر اساس کندل بسته شبیه‌سازی می‌شود. فاندینگ، لیکوییدیشن و محدودیت مارجین واقعی در محاسبه لحاظ نمی‌شوند.</p></details>
   </section>;
 }
