@@ -235,6 +235,7 @@ async def tick():
             continue
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
+        st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-90:]]
         st["prices"] = [[b.time_ms,b.close] for b in bars[-90:]]
     histories = dict(zip(tracked,results))
     for _,symbol,i in sorted(events):

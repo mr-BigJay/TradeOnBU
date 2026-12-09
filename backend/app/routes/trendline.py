@@ -5,6 +5,24 @@ from app.services.trendline_breakout import BOOK, account
 
 router = APIRouter(dependencies=[Depends(require_dashboard_access)])
 
+def market_row(symbol, state, group, error):
+    prices = state.get("prices", [])
+    setup = state.get("setup") or {}
+    stage = "scanning"
+    if not prices or error:
+        stage = "unavailable"
+    elif state.get("position"):
+        stage = "open"
+    elif setup.get("peak") is not None:
+        stage = "armed"
+    elif setup:
+        stage = "pullback"
+    elif (state.get("lines") or {}).get("HIGH"):
+        stage = "line"
+    return dict(symbol=symbol, group=group, stage=stage, mark=state.get("mark"),
+                series=[p[1] for p in prices[-24:]])
+
+
 @router.get("/api/gui/trendline")
 def snapshot(symbol: str = "BTCUSDT"):
     if not BOOK.exists():
@@ -15,6 +33,11 @@ def snapshot(symbol: str = "BTCUSDT"):
     retired=[s for s in book["states"] if s not in symbols]
     data=dict(symbols=symbols,retired=retired,groups=groups,account=account(book),
               error=book["errors"].get(symbol),checked=book["checked"])
+    data["markets"] = [
+        market_row(s, book["states"].get(s, {}), group, book["errors"].get(s))
+        for group, items in (("crypto", groups["crypto"]), ("stocks", groups["stocks"]), ("retired", retired))
+        for s in items
+    ]
     state=book["states"].get(symbol)
     if not state or not state.get("prices"):
         return dict(ready=False,**data)

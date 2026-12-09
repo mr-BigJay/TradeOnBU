@@ -1,58 +1,61 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
+import "./trendline.css";
 
-type Point = [number, number];
-type Trade = {opened:number; side:string; entry:number; stop:number; target:number; exit?:number; reason?:string; net?:number};
-type Report = {ready:true; cursor:number; prices:Point[]; lines:Record<string,Point[] | null>; position:Trade|null; closed:Trade[]} | {ready:false};
-const price = (n:number) => n.toLocaleString("fa-IR",{maximumSignificantDigits:8});
-const hour = 3600000;
-
-export function TrendlinePage() {
-  const [symbol,setSymbol] = useState("BTCUSDT");
-  const [summary,setSummary] = useState<{balance:number;equity:number;reserved:number;free:number;positions:number}>();
-  const [stocks,setStocks] = useState<string[]>([]);
-  const [issue,setIssue] = useState("");
-  const [universe,setUniverse] = useState<string[]>([]);
-  const [report,setReport] = useState<Report>();
-  const [error,setError] = useState(false);
+type Pair = [number, number];
+type Bar = [number, number, number, number, number];
+type Trade = {opened:number; entry:number; stop:number; target:number; exit?:number; net?:number; line?:Pair[]};
+const stages = {open:"پوزیشن باز", armed:"در انتظار عبور از سقف", pullback:"در انتظار سقف و اصلاح", line:"خط نزولی فعال", scanning:"در جست‌وجوی خط", unavailable:"داده در دسترس نیست"};
+type Market = {symbol:string;group:string;stage:keyof typeof stages;mark:number|null;series:number[]};
+type Report = {ready:boolean;checked?:number;markets?:Market[];account?:{equity:number;balance:number;reserved:number;free:number;positions:number};candles?:Bar[];position?:Trade;closed?:Trade[];lines?:{HIGH?:Pair[]};setup?:{line:Pair[];peak?:number};cursor?:number};
+const num=(n:number|undefined|null)=> n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:7});
+const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const kinds = {all:"همه",crypto:"ارز دیجیتال",stocks:"سهام"};
+function Spark({values}:{values:number[]}) {
+  if(values.length<2)return <span>—</span>;
+  const min=Math.min(...values), span=Math.max(...values)-min;
+  const pts=values.map((p,i)=>[i*76/(values.length-1),22-(span?(p-min)/span:0.5)*18].join(",")).join(" ");
+  return <svg viewBox="0 0 78 26" width="72" aria-label="روند کلوزهای اخیر"><polyline points={pts} fill="none" stroke={values[values.length-1]>=values[0]?"#45ddba":"#fa8294"} strokeWidth="1.7"/></svg>;
+}
+function CandleChart({report}:{report:Report}){
+  const bars=report.candles;
+  if(!bars?.length)return <p className="tl-empty">در انتظار اولین مجموعهٔ کندل‌های یک‌ساعته</p>;
+  const first=bars[0][0],last=bars[bars.length-1][0],line=report.position?.line||report.setup?.line||report.lines?.HIGH;
+  const levels=report.position ? [[report.position.entry,"ورود","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] as const : [];
+  const value=(t:number)=>line![0][1]+(line![1][1]-line![0][1])*(t-line![0][0])/(line![1][0]-line![0][0]);
+  const start=line?Math.max(first,line[0][0]):first;
+  const values=[...bars.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),...(line?[value(start),value(last)]:[])];
+  const low=Math.min(...values),high=Math.max(...values),range=high-low||1;
+  const x=(t:number)=>7+480*(t-first)/(last-first||1), y=(p:number)=>225-203*(p-low)/range;
+  return <svg viewBox="0 0 572 258" role="img" aria-label="کندل‌های یک‌ساعته و سطوح ثبت‌شدهٔ ربات" className="tl-chart" direction="ltr">
+    {[0,1,2,3,4].map(i=>{const p=low+i*range/4;return <g key={i}><line x1="0" x2="492" y1={y(p)} y2={y(p)} stroke="#233246"/><text x="498" y={y(p)+4}>{num(p)}</text></g>;})}
+    {bars.map(([t,o,h,l,c])=>{const col=c>=o?"#44daba":"#f0788f";return <g key={t} stroke={col}><line x1={x(t)} x2={x(t)} y1={y(h)} y2={y(l)}/><line x1={x(t)} x2={x(t)} y1={y(o)} y2={y(c)+0.4} strokeWidth="3"/></g>;})}
+    {line && <line x1={x(start)} x2={x(last)} y1={y(value(start))} y2={y(value(last))} stroke="#f7bb60" strokeWidth="2"/>}
+    {levels.map(([p,label,col])=><g key={label}><line x1={x(Math.max(first,Math.min(last,report.position!.opened)))} x2="492" y1={y(p)} y2={y(p)} stroke={col} strokeDasharray="4 3"/><text x="467" y={y(p)-4} style={{fill:col}}>{label}</text></g>)}
+    {[0,0.5,1].map(f=><text key={f} x={7+435*f} y="249">{new Date(first+(last-first)*f).toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran",day:"numeric",month:"short"})}</text>)}
+  </svg>;
+}
+export function TrendlinePage(){
+  const [symbol,select]=useState("BTCUSDT"),[data,setData]=useState<Report>(),[loaded,setLoaded]=useState(""),[failed,setFailed]=useState(false);
+  const [kind,setKind]=useState<keyof typeof kinds>("all"),[query,setQuery]=useState(""),[filter,setFilter]=useState("");
   useEffect(()=>{
     let live=true;
-    setReport(undefined);
     async function refresh(){
-      try {const r=await apiFetch("/api/gui/trendline?symbol="+encodeURIComponent(symbol)); if(live){const names:string[]=[...r.symbols,...r.retired];
-        setUniverse(names);setSummary(r.account);setStocks(r.groups?.stocks || []);setIssue(r.error || "");
-        if(names.length && !names.includes(symbol))setSymbol(names[0]);
-        setReport(r);setError(false);}}
-      catch {if(live)setError(true);}
+      try {const r=await apiFetch("/api/gui/trendline?symbol="+encodeURIComponent(symbol));if(live){setData(r);setLoaded(symbol);setFailed(false);if(r.markets?.length&&!r.markets.some((m:Market)=>m.symbol===symbol))select(r.markets[0].symbol);}}
+      catch {if(live)setFailed(true);}
     }
-    void refresh();
-    const timer=setInterval(refresh,60000);
-    return ()=>{live=false;clearInterval(timer);};
+    void refresh();const timer=setInterval(refresh,60000);return ()=>{live=false;clearInterval(timer);};
   },[symbol]);
-  const title=<><h1>ترندلاین</h1><p>پیپر زنده · یک‌ساعته · مارجین ۲۵ تتر · اهرم ۵×</p>{summary && <p>موجودی {price(summary.balance)} · ارزش حساب {price(summary.equity)} · مارجین درگیر {price(summary.reserved)} · آزاد {price(summary.free)} تتر · {summary.positions} پوزیشن باز</p>}{issue && <p role="alert">دریافت دادهٔ این نماد نیاز به بررسی دارد.</p>}<label>بازار <select value={symbol} onChange={e=>{setReport(undefined);setSymbol(e.target.value);}}>{universe.map(s=><option key={s}>{s} {stocks.includes(s)?"· سهام":""}</option>)}</select></label></>;
-  if(!report?.ready)return <section>{title}<p>{error?"دریافت گزارش ناموفق بود": "در انتظار دادهٔ کندل‌های یک‌ساعته"}</p></section>;
-  const points=report.prices, first=points[0][0], last=report.cursor;
-  const lines=Object.entries(report.lines).flatMap(([kind,line])=>{
-    if(!line)return [];
-    const [[a,p],[b,q]]=line;
-    const value=(t:number)=>p+(q-p)*(t-a)/(b-a);
-    const start=Math.max(first,a);
-    return [{kind,start,p:value(start),q:value(last)}];
-  });
-  const values=[...points.map(p=>p[1]),...lines.flatMap(l=>[l.p,l.q])];
-  const lo=Math.min(...values),hi=Math.max(...values);
-  const x=(t:number)=>10+780*(t-first)/Math.max(1,last-first);
-  const y=(v:number)=>190-180*(v-lo)/Math.max(1,hi-lo);
-  const trades=report.position?[report.position,...report.closed]:report.closed;
-  return <section dir="rtl">{title}<p>{symbol} · بیت‌یونیکس · یک‌ساعته · معاملات آزمایشی</p>
-    <p>آخرین بسته‌شدن کندل به وقت تهران {new Date(last+hour).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"})}</p>
-    {(error || Date.now()>last+2*hour+300000) && <p role="alert">گزارش به‌روز نیست.</p>}
-    <svg viewBox="0 0 800 200" style={{width:"100%",background:"#101a29"}} role="img" aria-label="قیمت بسته‌شدن و خطوط روند فعال">
-      <polyline fill="none" stroke="#cfdaea" strokeWidth="2" points={points.map(([t,v])=>x(t)+","+y(v)).join(" ")}/>
-      {lines.map(l=><line key={l.kind} x1={x(l.start)} x2={x(last)} y1={y(l.p)} y2={y(l.q)} stroke={l.kind==="HIGH"?"#ff827e":"#57d9a2"} strokeWidth="2"/>)}
-    </svg>
-    <p>{lines.length?lines.map(l=>(l.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی")+" "+price(l.q)).join(" · "):"در انتظار دو پیوت معتبر برای رسم خط"}</p>
-    <h2>معاملات شکست</h2>{trades.length===0?<p>هنوز معامله‌ای ثبت نشده است.</p>:<div style={{overflowX:"auto"}}><table><thead><tr>{["زمان ورود (تهران)","جهت","ورود","استاپ","هدف","خروج","سود خالص (تتر)"].map(s=><th key={s}>{s}</th>)}</tr></thead>
-    <tbody>{trades.map(t=><tr key={t.opened}><td>{new Date(t.opened).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"})}</td><td>{t.side==="LONG"?"خرید":"فروش"}</td><td>{price(t.entry)}</td><td>{price(t.stop)}</td><td>{price(t.target)}</td><td>{t.exit===undefined?"باز":price(t.exit)+" "+t.reason}</td><td>{t.net===undefined?"—":price(t.net)}</td></tr>)}</tbody></table></div>}
-  </section>;
+  const markets=data?.markets||[], all=markets.filter(m=>(kind==="all"||m.group===kind)&&(!filter||m.stage===filter)&&m.symbol.includes(query.trim().toUpperCase()));
+  const active=markets.find(m=>m.symbol===symbol),r=loaded===symbol?data:undefined,acc=data?.account;
+  const trades=r?.position?[r.position,...(r.closed||[])]:r?.closed||[];
+  return <section className="tl" dir="rtl"><header className="tl-head"><div><small>BITUNIX  /  PAPER</small><h1>اسکنر ترندلاین</h1></div><div className="tl-status">{failed?"خطای دریافت گزارش":data?.checked?(Date.now()/1000-data.checked>180?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(data.checked*1000):"در انتظار گزارش"}</div></header>
+  <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین درگیر",num(acc?.reserved),"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین هر ورود","25","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
+  <div className="tl-grid"><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
+  <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
+  <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
+  <aside className="tl-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]}</span></div>
+  {r?<CandleChart report={r}/>:<p className="tl-empty">در حال دریافت چارت</p>}
+  <div className="tl-levels">{[["سقف ورود",r?.setup?.peak??r?.position?.entry],["حد ضرر",r?.position?.stop],["هدف",r?.position?.target]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{num(v as number|undefined)}</b></div>)}</div>
+  <section className="tl-trades"><h2>معاملات این نماد</h2>{trades.length?<div className="tl-scroll"><table><thead><tr>{["ورود (تهران)","قیمت ورود","خروج","خالص (تتر)"].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>{trades.map(t=><tr key={t.opened}><td>{stamp(t.opened)}</td><td>{num(t.entry)}</td><td>{t.exit===undefined?"باز":num(t.exit)}</td><td>{num(t.net)}</td></tr>)}</tbody></table></div>:<p>هنوز معامله‌ای برای این نماد ثبت نشده است.</p>}</section></aside></div></section>;
 }

@@ -158,7 +158,7 @@ export default function App() {
         </nav>
       </header>
 
-      <main className={page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
+      <main className={page === "trendline" ? "app-main tl-main" : page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
         {page === "menu" && (
           <section className="card">
             <h1>منو</h1>
