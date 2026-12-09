@@ -84,7 +84,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 3
+    assert state["cursor"] == 123 and state["detector_version"] == 4
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -139,23 +139,24 @@ def test_minimum_anchor_span_45_boundary():
     assert zone and zone["span"] == 45
 
 
-def test_60_day_window_finds_anchor_beyond_previous_720_bars():
-    assert LOOKBACK == 1440
+def test_30_day_window_excludes_older_anchor():
+    assert LOOKBACK == 720
     bars = long_window_bars(1100,1250,first=100)
-    assert best_zones(bars[-720:])["HIGH"] is None
+    assert best_zones(bars)["HIGH"] is None
+    bars = long_window_bars(1100,1250,first=600)
     zone = best_zones(bars)["HIGH"]
-    assert zone and zone["span"] == 1000
-    assert zone["line"][0][0] == 100*HOUR
+    assert zone and zone["span"] == 500
+    assert zone["line"][0][0] == 600*HOUR
 
 
 def test_v2_upgrade_revalidates_saved_pending_entries():
     bars = structural_bars()
     for span in (44,45):
-        setup = {"zone":{"span":span}, "peak":100}
+        setup = {"zone":{"span":span,"line":[[20*HOUR,100],[(20+span)*HOUR,95]]}, "peak":100}
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 3
+        assert state["detector_version"] == 4
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -165,3 +166,17 @@ def test_pagination_budget_covers_extended_window():
     from app.services.trendline_breakout import HISTORY_CAP, MAX_HISTORY_PAGES
     assert HISTORY_CAP >= LOOKBACK + 176
     assert 175 + MAX_HISTORY_PAGES * 200 >= HISTORY_CAP + 1
+
+
+def test_v21_upgrade_drops_out_of_window_pending_anchor():
+    bars = long_window_bars(1100,1250,first=600)
+    for first,keep in ((100,False),(600,True)):
+        setup = dict(zone=dict(span=1100-first,line=[[first*HOUR,180],[1100*HOUR,134]]))
+        state = dict(detector_version=3,position=None,closed=[{"net":5}],
+                     setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
+        migrate_detector(state,bars)
+        assert state["detector_version"] == 4
+        assert state["history_bars"] == 720
+        assert state["setup"] == (setup if keep else None)
+        assert state["closed"] == [{"net":5}]
+        assert "breakout_probe" not in state
