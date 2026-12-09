@@ -1,30 +1,95 @@
+from math import sin, pi
 from app.domain.candles import Candle
-from app.services.trendline_breakout import HOUR, advance, candidate
+from app.services.trendline_breakout import HOUR, advance, candidate, migrate_detector
+from app.services.trendline_structure import best_zones, outside
 
 
-def test_confirmed_resistance_wick_then_close_and_stop():
+def structural_bars(kind="HIGH"):
+    # Two long-spaced clusters (75 bars), with multiple nearby touches.
+    # Price is always inside the structural side of the zone.
+    result = []
+    for i in range(125):
+        level = 100 - .06*i if kind == "HIGH" else 100 + .06*i
+        distance = min(abs(i-j) for j in (20, 23, 95, 98))
+        offset = min(3.0, distance*.35)
+        edge = level-offset if kind == "HIGH" else level+offset
+        if kind == "HIGH":
+            result.append(Candle(edge-.5,edge,edge-1,edge-.5,i*HOUR))
+        else:
+            result.append(Candle(edge+.5,edge+1,edge,edge+.5,i*HOUR))
+    return result
+
+
+def test_structural_zones_both_directions_and_clusters():
+    for kind in ("HIGH", "LOW"):
+        bars = structural_bars(kind)
+        zone = best_zones(bars)[kind]
+        assert zone is not None
+        assert zone["confirmed"]
+        assert zone["span"] >= 30
+        assert 15 <= abs(zone["angle"]) <= 45
+        assert len(zone["clusters"]) == 2
+        assert all(c["raw"] >= 2 for c in zone["clusters"])
+        assert abs(zone["half_width"]/zone["atr"]-.15) < 1e-9
+        assert zone["score"] >= 70
+
+
+def test_nearby_pivots_alone_do_not_form_structural_line():
     highs = [12, 13, 20, 13, 12, 13, 18, 12, 13]
-    bars = [Candle(10, h, 5 if i == 5 else 8, 11, i*HOUR) for i, h in enumerate(highs)]
-    assert candidate(bars[:-1], "HIGH") is None
-    line = candidate(bars, "HIGH")
-    assert line == [[2*HOUR, 20], [6*HOUR, 18]]
-    state = {"position": None, "lines": {}, "closed": []}
-    wick = Candle(11, 19, 9, 12, 9*HOUR)
-    advance(state, bars, wick)
-    assert state["position"] is None and state["lines"]["HIGH"] == line
-    breakout = Candle(12, 19, 10, 18, 10*HOUR)
-    advance(state, bars+[wick], breakout)
-    assert state["position"] is None and state["setup"]["peak"] is None
-    bars += [wick, breakout]
-    for i, (high, low, close) in enumerate([(21, 17, 20), (20, 16, 18), (19, 15, 17),
-                                              (21, 16, 20), (22, 18, 21)], 11):
-        c = Candle(close, high, low, close, i*HOUR)
-        advance(state, bars, c)
-        bars.append(c)
-        if i < 15:
-            assert state["position"] is None
+    bars = [Candle(10,h,8,11,i*HOUR) for i,h in enumerate(highs)]
+    assert candidate(bars, "HIGH") is None
+
+
+def test_scale_invariance():
+    bars = structural_bars()
+    scaled = [Candle(b.open*100,b.high*100,b.low*100,b.close*100,b.time_ms) for b in bars]
+    first, second = best_zones(bars)["HIGH"], best_zones(scaled)["HIGH"]
+    assert first["line"][0][0] == second["line"][0][0]
+    assert first["angle"] == second["angle"]
+    assert abs(second["half_width"]/first["half_width"]-100) < 1e-8
+
+
+def test_breakout_requires_two_closed_candles_and_keeps_original_entry(monkeypatch):
+    from app.services import trendline_breakout as worker
+    zone = dict(line=[[0,20],[30*HOUR,18]],half_width=.25,confirmed=True)
+    state = {"position":None,"lines":{},"closed":[],"zones":{"HIGH":zone,"LOW":None}}
+    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
+    history = [Candle(17,18,16,17,i*HOUR) for i in range(31)]
+    wick = Candle(17,20,16,17,31*HOUR)
+    advance(state,history,wick)
+    assert not state.get("setup") and not state.get("breakout_probe")
+    history.append(wick)
+    state["zones"]["HIGH"] = zone
+    one = Candle(17,19,16,18.5,32*HOUR)
+    advance(state,history,one,scan=False)
+    assert not state.get("breakout_probe")  # forming candle cannot confirm
+    advance(state,history,one)
+    assert not state.get("setup") and state.get("breakout_probe")
+    history.append(one)
+    two = Candle(18.5,19,18,18.7,33*HOUR)
+    advance(state,history,two)
+    assert state["setup"]["zone"] == zone
+    history.append(two)
+    for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
+                                         (21,16,20),(22,18,21)],34):
+        c = Candle(close,high,low,close,i*HOUR)
+        advance(state,history,c)
+        history.append(c)
     assert state["position"]["entry"] == 21
-    assert state["position"]["stop"] == 15 * 0.9999
+    assert state["position"]["stop"] == 15*.9999
+
+
+def test_legacy_state_migration_preserves_trades():
+    state = dict(position=None,closed=[{"net":5}],setup={"peak":100},lines={"HIGH":[]},cursor=123)
+    migrate_detector(state,structural_bars())
+    assert state["setup"] is None
+    assert state["closed"] == [{"net":5}]
+    assert state["cursor"] == 123 and state["detector_version"] == 2
+    assert state["zones"]["HIGH"]
+    pos = {"entry":100}
+    state = dict(position=pos,closed=[],lines={})
+    migrate_detector(state,structural_bars())
+    assert state["position"] is pos
 
 
 def test_ranked_universe_excludes_stables_unlisted_and_duplicate_symbols():
