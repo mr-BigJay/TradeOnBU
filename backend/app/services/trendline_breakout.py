@@ -63,28 +63,41 @@ def advance(state, history, bar, allow_entry=True, scan=True):
             state["position"] = None
     setup = state.get("setup")
     if setup and allow_entry and not state["position"]:
-        if setup.get("peak") is None:
+        side = setup.get("side", "LONG")  # Legacy pending setups were LONG.
+        long = side == "LONG"
+        trigger_key, swing_key = ("peak", "low") if long else ("trough", "high")
+        if setup.get(trigger_key) is None:
             pivot = history[-3] if len(history) >= 5 else None
-            if (pivot and pivot.time_ms >= setup["broken"]
-                    and pivot.high == max(c.high for c in history[-5:])):
-                setup["peak"] = pivot.high
-                setup["low"] = min(c.low for c in history[-2:])
-        if setup.get("peak") is not None:
-            if bar.high > setup["peak"]:
-                entry = max(bar.open, setup["peak"])
-                stop = setup["low"] * 0.9999
+            if pivot and pivot.time_ms >= setup["broken"]:
+                if long and pivot.high == max(c.high for c in history[-5:]):
+                    setup["peak"] = pivot.high
+                    setup["low"] = min(c.low for c in history[-2:])
+                elif not long and pivot.low == min(c.low for c in history[-5:]):
+                    setup["trough"] = pivot.low
+                    setup["high"] = max(c.high for c in history[-2:])
+        trigger = setup.get(trigger_key)
+        if trigger is not None:
+            crossed = bar.high > trigger if long else bar.low < trigger
+            if crossed:
+                entry = max(bar.open, trigger) if long else min(bar.open, trigger)
+                stop = setup[swing_key] * (0.9999 if long else 1.0001)
                 target = entry + 2 * (entry - stop)
-                trade = dict(side="LONG", entry=entry, stop=stop, target=target,
-                             opened=bar.time_ms, line=setup["line"], zone=setup.get("zone"))
-                if bar.low <= stop or bar.high >= target:
-                    stopped = bar.low <= stop
-                    state["closed"].append(dict(trade, exit=stop if stopped else target,
-                                                ended=bar.time_ms + HOUR, reason="SL" if stopped else "TP"))
-                else:
-                    state["position"] = trade
+                # Reject impossible prices or inverted risk, including extreme gaps.
+                if min(entry, stop, target) > 0 and (stop < entry if long else stop > entry):
+                    trade = dict(side=side, entry=entry, stop=stop, target=target,
+                                 opened=bar.time_ms, line=setup["line"], zone=setup.get("zone"))
+                    hit_stop = bar.low <= stop if long else bar.high >= stop
+                    hit_target = bar.high >= target if long else bar.low <= target
+                    if hit_stop or hit_target:
+                        state["closed"].append(dict(trade, exit=stop if hit_stop else target,
+                                                    ended=bar.time_ms + HOUR,
+                                                    reason="SL" if hit_stop else "TP"))
+                    else:
+                        state["position"] = trade
                 state["setup"] = None
             else:
-                setup["low"] = min(setup["low"], bar.low)
+                setup[swing_key] = (min(setup[swing_key], bar.low) if long
+                                    else max(setup[swing_key], bar.high))
     elif not allow_entry:
         state["setup"] = None
     if scan:
@@ -95,15 +108,27 @@ def advance(state, history, bar, allow_entry=True, scan=True):
             probe = state.pop("breakout_probe", None)
             if probe and history and history[-1].time_ms == probe["first_close"]:
                 zone = probe["zone"]
-                if outside(zone, bar, "HIGH"):
+                kind = probe.get("kind", "HIGH")  # Legacy probes were HIGH.
+                if outside(zone, bar, kind):
+                    side = "LONG" if kind == "HIGH" else "SHORT"
                     state["setup"] = dict(broken=bar.time_ms, line=zone["line"],
-                                          zone=zone, peak=None)
+                                          zone=zone, side=side)
             if not state.get("setup"):
-                zone = previous.get("HIGH")
-                if (zone and zone["confirmed"] and history
-                        and not outside(zone, history[-1], "HIGH")
-                        and outside(zone, bar, "HIGH")):
-                    state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone)
+                candidates = []
+                for kind in ("HIGH", "LOW"):
+                    zone = previous.get(kind)
+                    if (zone and zone["confirmed"] and history
+                            and not outside(zone, history[-1], kind)
+                            and outside(zone, bar, kind)):
+                        candidates.append((kind, zone))
+                # One pending setup / position per symbol as before. If both
+                # directions trigger, select the higher structural score;
+                # skip an exact tie rather than arbitrarily preferring a side.
+                candidates.sort(key=lambda item: item[1].get("score", 0), reverse=True)
+                if candidates and (len(candidates) == 1 or
+                        candidates[0][1].get("score", 0) > candidates[1][1].get("score", 0)):
+                    kind, zone = candidates[0]
+                    state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone, kind=kind)
         else:
             state.pop("breakout_probe", None)
         refresh_zones(state, history+[bar])
@@ -165,7 +190,9 @@ async def rankings(service):
 
 def account(book):
     positions = [s for s in book["states"].values() if s["position"]]
-    floating = sum(NOTIONAL*(s["mark"]/s["position"]["entry"]-1) for s in positions)
+    floating = sum(NOTIONAL * (s["mark"]/s["position"]["entry"]-1)
+                   * (-1 if s["position"].get("side") == "SHORT" else 1)
+                   for s in positions)
     equity = book["balance"] + floating
     return dict(balance=book["balance"], equity=equity, reserved=MARGIN*len(positions),
                 free=equity-MARGIN*len(positions), floating=floating, positions=len(positions))
@@ -173,7 +200,8 @@ def account(book):
 
 def settle(book, trade):
     ratio = trade["exit"]/trade["entry"]
-    trade["net"] = NOTIONAL * ((ratio-1) - COST*(1+ratio))
+    direction = -1 if trade.get("side") == "SHORT" else 1
+    trade["net"] = NOTIONAL * (direction*(ratio-1) - COST*(1+ratio))
     # Entry cost was booked on opening.
     book["balance"] += trade["net"] + NOTIONAL*COST
 
