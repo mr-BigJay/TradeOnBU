@@ -180,3 +180,97 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
         assert "breakout_probe" not in state
+
+
+def test_short_breakdown_mirrors_long_and_requires_two_closed_candles(monkeypatch):
+    from app.services import trendline_breakout as worker
+    # Reflect the existing LONG fixture around price 40.
+    zone = dict(line=[[0,20],[30*HOUR,22]],half_width=.25,confirmed=True)
+    state = {"position":None,"lines":{},"closed":[],"zones":{"HIGH":None,"LOW":zone}}
+    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
+    def mirror(o,h,l,c,i):
+        return Candle(40-o,40-l,40-h,40-c,i*HOUR)
+    history = [mirror(17,18,16,17,i) for i in range(31)]
+    wick = mirror(17,20,16,17,31)
+    advance(state,history,wick)
+    assert not state.get("breakout_probe")
+    history.append(wick)
+    state["zones"]["LOW"] = zone
+    one = mirror(17,19,16,18.5,32)
+    advance(state,history,one,scan=False)
+    assert not state.get("breakout_probe")
+    advance(state,history,one)
+    assert state["breakout_probe"]["kind"] == "LOW"
+    assert not state.get("setup")
+    history.append(one)
+    two = mirror(18.5,19,18,18.7,33)
+    advance(state,history,two)
+    assert state["setup"]["side"] == "SHORT"
+    history.append(two)
+    for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
+                                         (21,16,20),(22,18,21)],34):
+        bar = mirror(close,high,low,close,i)
+        advance(state,history,bar)
+        history.append(bar)
+    p = state["position"]
+    assert p["side"] == "SHORT" and p["entry"] == 19
+    assert p["stop"] == 25*1.0001
+    assert p["target"] == p["entry"]-2*(p["stop"]-p["entry"])
+
+
+def test_short_exit_stop_priority_and_accounting():
+    from app.services.trendline_breakout import account, settle, NOTIONAL, COST
+    import pytest
+    pos = dict(side="SHORT", entry=100, stop=110, target=80, opened=0)
+    state = dict(position=pos,mark=90,closed=[],lines={})
+    book = dict(balance=1000-NOTIONAL*COST,states={"BTC":state})
+    assert account(book)["floating"] == pytest.approx(12.5)
+    state["mark"] = 110
+    assert account(book)["floating"] == pytest.approx(-12.5)
+    advance(state,[],Candle(100,109,79,81,HOUR),scan=False)
+    trade = state["closed"][-1]
+    assert trade["exit"] == 80 and trade["reason"] == "TP"
+    settle(book,trade)
+    assert trade["net"] == pytest.approx(125*(.2-COST*1.8))
+    assert book["balance"] == pytest.approx(1000+trade["net"])
+    state["position"] = pos
+    advance(state,[],Candle(112,114,79,100,2*HOUR),scan=False)
+    trade = state["closed"][-1]
+    assert trade["reason"] == "SL" and trade["exit"] == 112
+    settle(book,trade)
+    assert trade["net"] == pytest.approx(125*(-.12-COST*2.12))
+
+
+def test_short_live_fill_is_idempotent_and_reserves_margin():
+    from app.services.trendline_breakout import process, account, COST, NOTIONAL
+    import pytest
+    bars = [Candle(100,101,99,100,i*HOUR) for i in range(7)]
+    bars[-1] = Candle(100,101,98,99,6*HOUR)
+    state = dict(cursor=5*HOUR,lines={},position=None,closed=[],mark=99,
+                 setup=dict(side="SHORT",trough=99,high=105,broken=0,line=[]))
+    book = dict(balance=1000.,states={"BTC":state})
+    process(book,"BTC",bars,6,True,partial=True)
+    process(book,"BTC",bars,6,True,partial=True)
+    assert state["position"]["side"] == "SHORT"
+    assert account(book)["reserved"] == 25
+    assert book["balance"] == pytest.approx(1000-NOTIONAL*COST)
+    bars[-1] = Candle(100,101,85,86,6*HOUR)
+    process(book,"BTC",bars,6,True,partial=True)
+    process(book,"BTC",bars,6,True,partial=True)
+    assert len(state["closed"]) == 1 and state["closed"][0]["net"] > 0
+    assert account(book)["reserved"] == 0
+
+
+def test_short_setup_rejects_nonpositive_target():
+    state = dict(position=None,closed=[],lines={},
+                 setup=dict(side="SHORT",trough=10,high=20,broken=0,line=[]))
+    advance(state,[],Candle(9,10,8,9,HOUR),scan=False)
+    assert state["position"] is None and not state["closed"]
+    assert state["setup"] is None
+
+
+def test_market_row_reports_short_trigger():
+    from app.routes.trendline import market_row
+    row = market_row("BTC",dict(prices=[[0,100]],setup=dict(side="SHORT",trough=99)),
+                     "crypto",None)
+    assert row["stage"] == "armed" and row["side"] == "SHORT"
