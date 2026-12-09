@@ -49,36 +49,6 @@ def test_scale_invariance():
     assert abs(second["half_width"]/first["half_width"]-100) < 1e-8
 
 
-def test_breakout_requires_two_closed_candles_and_keeps_original_entry(monkeypatch):
-    from app.services import trendline_breakout as worker
-    zone = dict(line=[[0,20],[30*HOUR,18]],half_width=.25,confirmed=True)
-    state = {"position":None,"lines":{},"closed":[],"zones":{"HIGH":zone,"LOW":None}}
-    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
-    history = [Candle(17,18,16,17,i*HOUR) for i in range(31)]
-    wick = Candle(17,20,16,17,31*HOUR)
-    advance(state,history,wick)
-    assert not state.get("setup") and not state.get("breakout_probe")
-    history.append(wick)
-    state["zones"]["HIGH"] = zone
-    one = Candle(17,19,16,18.5,32*HOUR)
-    advance(state,history,one,scan=False)
-    assert not state.get("breakout_probe")  # forming candle cannot confirm
-    advance(state,history,one)
-    assert not state.get("setup") and state.get("breakout_probe")
-    history.append(one)
-    two = Candle(18.5,19,18,18.7,33*HOUR)
-    advance(state,history,two)
-    assert state["setup"]["zone"] == zone
-    history.append(two)
-    for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
-                                         (21,16,20),(22,18,21)],34):
-        c = Candle(close,high,low,close,i*HOUR)
-        advance(state,history,c)
-        history.append(c)
-    assert state["position"]["entry"] == 21
-    assert state["position"]["stop"] == 15*.9999
-
-
 def test_legacy_state_migration_preserves_trades():
     state = dict(position=None,closed=[{"net":5}],setup={"peak":100},lines={"HIGH":[]},cursor=123)
     migrate_detector(state,structural_bars())
@@ -99,27 +69,6 @@ def test_ranked_universe_excludes_stables_unlisted_and_duplicate_symbols():
     ranked.insert(4, ranked[2])
     contracts = {"USDUSDT"} | {str(n)+"USDT" for n in range(32)}
     assert select_symbols(ranked, {"usd"}, contracts) == [str(n)+"USDT" for n in range(30)]
-
-
-def test_shared_margin_and_idempotent_live_fill():
-    from app.services.trendline_breakout import process, account
-    bars = [Candle(100, 101, 99, 100, i*HOUR) for i in range(7)]
-    bars[-1] = Candle(100, 102, 99, 101, 6*HOUR)
-    book = dict(balance=1000., states={})
-    for i in range(45):
-        symbol = str(i)
-        state = dict(cursor=5*HOUR, lines={}, position=None, closed=[], mark=101,
-                     setup=dict(peak=101, low=95, broken=0, line=[]))
-        book["states"][symbol] = state
-        process(book,symbol,bars,6,True,partial=True)
-        process(book,symbol,bars,6,True,partial=True)
-    stats = account(book)
-    assert stats["positions"] == 39 and stats["reserved"] == 975
-    assert all(not state["closed"] for state in book["states"].values())
-    bars[-1] = Candle(100, 120, 99, 116, 6*HOUR)
-    process(book,"0",bars,6,True,partial=True)
-    assert len(book["states"]["0"]["closed"]) == 1
-    assert account(book)["reserved"] == 950
 
 
 def long_window_bars(second, size, first=20):
@@ -182,42 +131,6 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         assert "breakout_probe" not in state
 
 
-def test_short_breakdown_mirrors_long_and_requires_two_closed_candles(monkeypatch):
-    from app.services import trendline_breakout as worker
-    # Reflect the existing LONG fixture around price 40.
-    zone = dict(line=[[0,20],[30*HOUR,22]],half_width=.25,confirmed=True)
-    state = {"position":None,"lines":{},"closed":[],"zones":{"HIGH":None,"LOW":zone}}
-    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
-    def mirror(o,h,l,c,i):
-        return Candle(40-o,40-l,40-h,40-c,i*HOUR)
-    history = [mirror(17,18,16,17,i) for i in range(31)]
-    wick = mirror(17,20,16,17,31)
-    advance(state,history,wick)
-    assert not state.get("breakout_probe")
-    history.append(wick)
-    state["zones"]["LOW"] = zone
-    one = mirror(17,19,16,18.5,32)
-    advance(state,history,one,scan=False)
-    assert not state.get("breakout_probe")
-    advance(state,history,one)
-    assert state["breakout_probe"]["kind"] == "LOW"
-    assert not state.get("setup")
-    history.append(one)
-    two = mirror(18.5,19,18,18.7,33)
-    advance(state,history,two)
-    assert state["setup"]["side"] == "SHORT"
-    history.append(two)
-    for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
-                                         (21,16,20),(22,18,21)],34):
-        bar = mirror(close,high,low,close,i)
-        advance(state,history,bar)
-        history.append(bar)
-    p = state["position"]
-    assert p["side"] == "SHORT" and p["entry"] == 19
-    assert p["stop"] == 25*1.0001
-    assert p["target"] == p["entry"]-2*(p["stop"]-p["entry"])
-
-
 def test_short_exit_stop_priority_and_accounting():
     from app.services.trendline_breakout import account, settle, NOTIONAL, COST
     import pytest
@@ -241,36 +154,158 @@ def test_short_exit_stop_priority_and_accounting():
     assert trade["net"] == pytest.approx(125*(-.12-COST*2.12))
 
 
-def test_short_live_fill_is_idempotent_and_reserves_margin():
-    from app.services.trendline_breakout import process, account, COST, NOTIONAL
-    import pytest
-    bars = [Candle(100,101,99,100,i*HOUR) for i in range(7)]
-    bars[-1] = Candle(100,101,98,99,6*HOUR)
-    state = dict(cursor=5*HOUR,lines={},position=None,closed=[],mark=99,
-                 setup=dict(side="SHORT",trough=99,high=105,broken=0,line=[]))
-    book = dict(balance=1000.,states={"BTC":state})
-    process(book,"BTC",bars,6,True,partial=True)
-    process(book,"BTC",bars,6,True,partial=True)
-    assert state["position"]["side"] == "SHORT"
-    assert account(book)["reserved"] == 25
-    assert book["balance"] == pytest.approx(1000-NOTIONAL*COST)
-    bars[-1] = Candle(100,101,85,86,6*HOUR)
-    process(book,"BTC",bars,6,True,partial=True)
-    process(book,"BTC",bars,6,True,partial=True)
-    assert len(state["closed"]) == 1 and state["closed"][0]["net"] > 0
-    assert account(book)["reserved"] == 0
-
-
-def test_short_setup_rejects_nonpositive_target():
-    state = dict(position=None,closed=[],lines={},
-                 setup=dict(side="SHORT",trough=10,high=20,broken=0,line=[]))
-    advance(state,[],Candle(9,10,8,9,HOUR),scan=False)
-    assert state["position"] is None and not state["closed"]
-    assert state["setup"] is None
-
-
 def test_market_row_reports_short_trigger():
     from app.routes.trendline import market_row
     row = market_row("BTC",dict(prices=[[0,100]],setup=dict(side="SHORT",trough=99)),
                      "crypto",None)
     assert row["stage"] == "armed" and row["side"] == "SHORT"
+
+
+# V2.4 tests use a horizontal synthetic zone solely to make the exact body
+# boundary and price arithmetic unambiguous. Structural slope is tested above.
+def scale_fixture(monkeypatch, short=False):
+    from app.services import trendline_breakout as worker
+    zone = dict(line=[[0,100],[HOUR,100]],half_width=1,confirmed=True,score=90)
+    kind = "LOW" if short else "HIGH"
+    def candle(o,h,l,c,i):
+        if short:
+            return Candle(200-o,200-l,200-h,200-c,i*HOUR)
+        return Candle(o,h,l,c,i*HOUR)
+    history = [candle(98,100,l,98,i) for i,l in enumerate([95,94,90,94,95])]
+    state = dict(cursor=history[-1].time_ms,position=None,closed=[],lines={},
+                 mark=history[-1].close,zones={kind:zone})
+    book = dict(balance=1000.,states={"BTC":state})
+    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
+    return candle,history,state,book,zone,kind
+
+
+def test_exact_two_thirds_directional_body_and_wick_rejection(monkeypatch):
+    from app.services.trendline_breakout import body_breakout
+    for short in (False,True):
+        candle,_,_,_,zone,kind = scale_fixture(monkeypatch,short)
+        assert body_breakout(zone,candle(99,106,98,105,5),kind)
+        assert not body_breakout(zone,candle(99,106,98,104.99,5),kind)
+        assert not body_breakout(zone,candle(98,110,97,100,5),kind)
+        assert not body_breakout(zone,candle(105,106,103,104,5),kind)
+        assert not body_breakout(zone,candle(105,106,104,105,5),kind)
+
+
+def test_two_stage_entry_both_directions(monkeypatch):
+    import pytest
+    from app.services.trendline_breakout import process,account,COST
+    for short in (False,True):
+        candle,bars,state,book,zone,kind = scale_fixture(monkeypatch,short)
+        bars.append(candle(99,106,98,105,5))
+        process(book,"BTC",bars,5,True,partial=True)
+        assert state["position"] is None
+        process(book,"BTC",bars,5,True)
+        p = state["position"]
+        first = 95 if short else 105
+        stop = 110*1.0001 if short else 90*.9999
+        assert p["side"] == ("SHORT" if short else "LONG")
+        assert p["entry"] == first and p["stop"] == stop
+        assert p["opened"] == 6*HOUR and p["notional"] == 50
+        assert p["pending_margin"] == 15 and "second_entry" not in p
+        assert account(book)["used_margin"] == 10
+        assert account(book)["pending_margin"] == 15
+        assert account(book)["reserved"] == 25
+        assert book["balance"] == pytest.approx(1000-50*COST)
+        bars.append(candle(105,106,99,102,6))
+        process(book,"BTC",bars,6,True,partial=True)
+        process(book,"BTC",bars,6,True,partial=True)
+        p = state["position"]
+        avg = 125/(50/first+75/100)
+        assert p["entry"] == pytest.approx(avg)
+        assert p["second_entry"] == 100 and p["pending_margin"] == 0
+        assert p["notional"] == 125 and p["stop"] == stop
+        assert p["target"] == pytest.approx(avg+2*(avg-stop))
+        assert account(book)["reserved"] == 25
+        assert book["balance"] == pytest.approx(1000-125*COST)
+        process(book,"BTC",bars,6,True)
+        assert book["balance"] == pytest.approx(1000-125*COST)
+        target = p["target"]
+        # Following hour hits the recalculated target.
+        raw_target = 200-target if short else target
+        bars.append(candle(102,raw_target+1,101,raw_target,7))
+        process(book,"BTC",bars,7,True,partial=True)
+        process(book,"BTC",bars,7,True,partial=True)
+        assert state["position"] is None and len(state["closed"]) == 1
+        trade = state["closed"][0]
+        ratio = trade["exit"]/avg
+        expected = 125*((-1 if short else 1)*(ratio-1)-COST*(1+ratio))
+        assert trade["net"] == pytest.approx(expected)
+        assert book["balance"] == pytest.approx(1000+expected)
+        assert account(book)["reserved"] == 0
+
+
+def test_first_stage_target_cancels_unfilled_limit(monkeypatch):
+    import pytest
+    from app.services.trendline_breakout import process,account,COST
+    candle,bars,state,book,_,_ = scale_fixture(monkeypatch)
+    bars.append(candle(99,106,98,105,5))
+    process(book,"BTC",bars,5,True)
+    p = state["position"]
+    target = p["target"]
+    bars.append(candle(106,target+1,104,target,6))
+    process(book,"BTC",bars,6,True,partial=True)
+    trade = state["closed"][0]
+    assert trade["notional"] == 50 and trade["pending_margin"] == 0
+    assert "second_entry" not in trade and trade["reason"] == "TP"
+    ratio = target/105
+    assert trade["net"] == pytest.approx(50*(ratio-1-COST*(1+ratio)))
+    assert book["balance"] == pytest.approx(1000+trade["net"])
+    assert account(book)["reserved"] == 0
+
+
+def test_limit_and_stop_same_hour_account_for_both_fills(monkeypatch):
+    import pytest
+    from app.services.trendline_breakout import process,COST
+    candle,bars,state,book,_,_ = scale_fixture(monkeypatch)
+    bars.append(candle(99,106,98,105,5))
+    process(book,"BTC",bars,5,True)
+    bars.append(candle(104,150,89,99,6))
+    process(book,"BTC",bars,6,True,partial=True)
+    trade = state["closed"][0]
+    assert trade["reason"] == "SL" and trade["notional"] == 125
+    assert trade["second_entry"] == 100
+    assert book["balance"] == pytest.approx(1000+trade["net"])
+
+
+def test_gap_past_stop_cancels_limit_without_add(monkeypatch):
+    from app.services.trendline_breakout import process
+    candle,bars,state,book,_,_ = scale_fixture(monkeypatch)
+    bars.append(candle(99,106,98,105,5))
+    process(book,"BTC",bars,5,True)
+    bars.append(candle(88,99,87,98,6))
+    process(book,"BTC",bars,6,True)
+    trade = state["closed"][0]
+    assert trade["reason"] == "SL" and trade["exit"] == 88
+    assert trade["notional"] == 50 and trade["pending_margin"] == 0
+
+
+def test_margin_reserved_and_no_duplicate_first_fill(monkeypatch):
+    import pytest
+    from app.services.trendline_breakout import process,account,COST
+    candle,bars,state,book,zone,kind = scale_fixture(monkeypatch)
+    bars.append(candle(99,106,98,105,5))
+    book["balance"] = 50
+    for symbol in ("BTC","ETH"):
+        if symbol != "BTC":
+            book["states"][symbol] = dict(cursor=4*HOUR,position=None,closed=[],
+                                          lines={},mark=98,zones={kind:zone})
+        process(book,symbol,bars,5,True)
+    process(book,"BTC",bars,5,True)
+    assert account(book)["positions"] == 1
+    assert account(book)["reserved"] == 25
+    assert book["states"]["ETH"]["position"] is None
+    assert book["balance"] == pytest.approx(50-50*COST)
+
+
+def test_execution_migration_keeps_open_trade_and_journal():
+    from app.services.trendline_breakout import migrate_execution
+    p = dict(side="LONG",entry=100,stop=95,target=110)
+    state = dict(position=p,closed=[{"net":5}],setup={"peak":100},breakout_probe={})
+    migrate_execution(state)
+    assert state["position"] is p and state["closed"] == [{"net":5}]
+    assert state["setup"] is None and "breakout_probe" not in state
+    assert state["execution_version"] == 24
