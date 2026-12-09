@@ -1,7 +1,7 @@
 from math import sin, pi
 from app.domain.candles import Candle
 from app.services.trendline_breakout import HOUR, advance, candidate, migrate_detector
-from app.services.trendline_structure import best_zones, outside
+from app.services.trendline_structure import best_zones, outside, LOOKBACK, MIN_SPAN
 
 
 def structural_bars(kind="HIGH"):
@@ -26,7 +26,7 @@ def test_structural_zones_both_directions_and_clusters():
         zone = best_zones(bars)[kind]
         assert zone is not None
         assert zone["confirmed"]
-        assert zone["span"] >= 30
+        assert zone["span"] >= MIN_SPAN
         assert 15 <= abs(zone["angle"]) <= 45
         assert len(zone["clusters"]) == 2
         assert all(c["raw"] >= 2 for c in zone["clusters"])
@@ -84,7 +84,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 2
+    assert state["cursor"] == 123 and state["detector_version"] == 3
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -120,3 +120,48 @@ def test_shared_margin_and_idempotent_live_fill():
     process(book,"0",bars,6,True,partial=True)
     assert len(book["states"]["0"]["closed"]) == 1
     assert account(book)["reserved"] == 950
+
+
+def long_window_bars(second, size, first=20):
+    bars = []
+    for i in range(size):
+        level = 200 - .06*i
+        distance = min(abs(i-first), abs(i-second))
+        edge = level-min(3.0, distance*.35)
+        bars.append(Candle(edge-.5,edge,edge-1,edge-.5,i*HOUR))
+    return bars
+
+
+def test_minimum_anchor_span_45_boundary():
+    assert MIN_SPAN == 45
+    assert best_zones(long_window_bars(64,100))["HIGH"] is None
+    zone = best_zones(long_window_bars(65,100))["HIGH"]
+    assert zone and zone["span"] == 45
+
+
+def test_60_day_window_finds_anchor_beyond_previous_720_bars():
+    assert LOOKBACK == 1440
+    bars = long_window_bars(1100,1250,first=100)
+    assert best_zones(bars[-720:])["HIGH"] is None
+    zone = best_zones(bars)["HIGH"]
+    assert zone and zone["span"] == 1000
+    assert zone["line"][0][0] == 100*HOUR
+
+
+def test_v2_upgrade_revalidates_saved_pending_entries():
+    bars = structural_bars()
+    for span in (44,45):
+        setup = {"zone":{"span":span}, "peak":100}
+        state = dict(detector_version=2,position=None,closed=[{"net":5}],
+                     setup=setup,breakout_probe={"old":True},lines={},cursor=123)
+        migrate_detector(state,bars)
+        assert state["detector_version"] == 3
+        assert state["setup"] == (setup if span >= MIN_SPAN else None)
+        assert "breakout_probe" not in state
+        assert state["closed"] == [{"net":5}] and state["cursor"] == 123
+
+
+def test_pagination_budget_covers_extended_window():
+    from app.services.trendline_breakout import HISTORY_CAP, MAX_HISTORY_PAGES
+    assert HISTORY_CAP >= LOOKBACK + 176
+    assert 175 + MAX_HISTORY_PAGES * 200 >= HISTORY_CAP + 1

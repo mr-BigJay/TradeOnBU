@@ -11,7 +11,7 @@ from time import time
 
 from app.domain.candle_quality import acceptable_prices
 from app.services.trendline_structure import (best_zones, outside, projected,
-                                              LOOKBACK, DISPLAY_BARS)
+                                              LOOKBACK, DISPLAY_BARS, MIN_SPAN)
 from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
@@ -32,14 +32,16 @@ def refresh_zones(state, bars):
 
 
 def migrate_detector(state, history):
-    if state.get("detector_version") == 2:
+    if state.get("detector_version") == 3:
         return
-    # Keep balance, trades and open positions; discard unvalidated legacy setups.
-    if not state.get("position"):
+    # Retain paper history/open positions and already valid V2 setups.
+    # A legacy pending entry without a qualifying structural span must not fill.
+    setup = state.get("setup") or {}
+    if not state.get("position") and (setup.get("zone") or {}).get("span", 0) < MIN_SPAN:
         state["setup"] = None
     state.pop("breakout_probe", None)
     refresh_zones(state, history)
-    state["detector_version"] = 2
+    state["detector_version"] = 3
 
 
 def advance(state, history, bar, allow_entry=True, scan=True):
@@ -112,6 +114,8 @@ STOCKS = "NVDA AAPL GOOGL MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JN
 logger = logging.getLogger(__name__)
 _HISTORY_CACHE = {}
 HISTORY_CAP = LOOKBACK + 176
+# 175 recent candles plus enough 200-candle pages for the scan and replay buffer.
+MAX_HISTORY_PAGES = (HISTORY_CAP + 199) // 200 + 1
 
 
 def select_symbols(markets, stable_ids, contracts):
@@ -237,7 +241,7 @@ async def tick():
             if merged and recent[0].time_ms > max(merged)+HOUR and symbol in groups["crypto"]:
                 merged.clear()
             merged.update({b.time_ms:b for b in recent})
-            for _ in range(6):
+            for _ in range(MAX_HISTORY_PAGES):
                 if len(merged) >= HISTORY_CAP:
                     break
                 oldest = min(merged)

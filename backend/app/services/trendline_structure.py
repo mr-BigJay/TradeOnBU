@@ -7,9 +7,9 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
-LOOKBACK = 720
+LOOKBACK = 1440
 DISPLAY_BARS = 336
-MIN_SPAN = 30
+MIN_SPAN = 45
 CLUSTER_GAP = 15
 MIN_SCORE = 70
 MAX_TOUCH_AGE = 240
@@ -55,10 +55,10 @@ def outside(zone, bar, kind):
     return sign*(bar.close-projected(zone["line"], bar.time_ms)) > zone["half_width"]
 
 
-def _evaluate(bars, atr, kind, a, b, edge, opposite, closes):
+def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
-    scale = sum(atr[a:b+1])/(b-a+1)
+    scale = (atr_prefix[b+1]-atr_prefix[a])/(b-a+1)
     if elapsed <= 0 or scale <= 0:
         return None
     slope = (edge[b]-edge[a])/elapsed
@@ -141,6 +141,9 @@ def best_zones(bars):
     if len(bars) < MIN_SPAN+15:
         return result
     atr = atr_series(bars)
+    atr_prefix = [0.0]
+    for value in atr:
+        atr_prefix.append(atr_prefix[-1]+value)
     for kind in result:
         sign = 1 if kind == "HIGH" else -1
         edge = [sign*(c.high if sign == 1 else c.low) for c in bars]
@@ -152,7 +155,7 @@ def best_zones(bars):
             for a in points[:j]:
                 if b-a < MIN_SPAN or edge[b] >= edge[a]:
                     continue
-                zone = _evaluate(bars,atr,kind,a,b,edge,opposite,closes)
+                zone = _evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix)
                 if zone and (best is None or
                              (zone["score"],zone["span"],zone["last_touch"]) >
                              (best["score"],best["span"],best["last_touch"])):
