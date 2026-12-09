@@ -1,0 +1,46 @@
+name: Structural Trendline V2 Checks
+on:
+  pull_request:
+    paths:
+      - 'backend/app/services/trendline_structure.py'
+      - 'backend/app/services/trendline_breakout.py'
+      - 'backend/app/routes/trendline.py'
+      - 'backend/tests/test_trendline_breakout.py'
+      - 'frontend/src/TrendlinePage.tsx'
+      - 'frontend/src/trendline.css'
+      - '.github/workflows/trendline-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: mkdir -p data
+      - run: python -m pytest -q tests/test_trendline_breakout.py
+        env:
+          SKIP_CONFIG_GUARD: '1'
+          DISABLE_APP_BACKGROUND: '1'
+          DATABASE_URL: sqlite+aiosqlite:///./data/test_tradeonbu.db
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build

@@ -10,33 +10,39 @@ from pathlib import Path
 from time import time
 
 from app.domain.candle_quality import acceptable_prices
-from app.services.ict_structure import find_swings
+from app.services.trendline_structure import (best_zones, outside, projected,
+                                              LOOKBACK, DISPLAY_BARS)
 from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
 REPORT = Path(os.getenv("DATA_DIR", "data")) / "trendline-paper.json"
 
 
-def projected(line, t):
-    (a, p), (b, q) = line
-    return q + (q - p) * (t - b) / (b - a)
-
-
 def candidate(bars, kind):
-    points = [p for p in find_swings(bars) if p.kind == kind]
-    sign = 1 if kind == "HIGH" else -1
-    for j in range(len(points) - 1, 0, -1):
-        b = points[j]
-        for a in reversed(points[:j]):
-            if b.index - a.index < 3 or sign * (b.price - a.price) >= 0:
-                continue
-            line = [[a.time_ms, a.price], [b.time_ms, b.price]]
-            if all(sign * (c.close - projected(line, c.time_ms)) <= 0 for c in bars[a.index:]):
-                return line
-    return None
+    """Compatibility helper: return the ranked structural center line."""
+    zone = best_zones(bars).get(kind)
+    return zone["line"] if zone else None
 
 
-def advance(state, history, bar, allow_entry=True):
+def refresh_zones(state, bars):
+    zones = best_zones(bars)
+    state["zones"] = zones
+    state["lines"] = {kind: zone["line"] if zone else None for kind,zone in zones.items()}
+    state["history_bars"] = min(len(bars), LOOKBACK)
+
+
+def migrate_detector(state, history):
+    if state.get("detector_version") == 2:
+        return
+    # Keep balance, trades and open positions; discard unvalidated legacy setups.
+    if not state.get("position"):
+        state["setup"] = None
+    state.pop("breakout_probe", None)
+    refresh_zones(state, history)
+    state["detector_version"] = 2
+
+
+def advance(state, history, bar, allow_entry=True, scan=True):
     pos = state["position"]
     if pos:
         long = pos["side"] == "LONG"
@@ -62,7 +68,7 @@ def advance(state, history, bar, allow_entry=True):
                 stop = setup["low"] * 0.9999
                 target = entry + 2 * (entry - stop)
                 trade = dict(side="LONG", entry=entry, stop=stop, target=target,
-                             opened=bar.time_ms, line=setup["line"])
+                             opened=bar.time_ms, line=setup["line"], zone=setup.get("zone"))
                 if bar.low <= stop or bar.high >= target:
                     stopped = bar.low <= stop
                     state["closed"].append(dict(trade, exit=stop if stopped else target,
@@ -74,13 +80,26 @@ def advance(state, history, bar, allow_entry=True):
                 setup["low"] = min(setup["low"], bar.low)
     elif not allow_entry:
         state["setup"] = None
-    state["lines"]["LOW"] = None
-    if not state.get("setup") and not state["position"] and not setup and allow_entry:
-        line = state["lines"].get("HIGH") or candidate(history, "HIGH")
-        state["lines"]["HIGH"] = line
-        if line and bar.close > projected(line, bar.time_ms):
-            state["setup"] = dict(broken=bar.time_ms, line=line, peak=None)
-            state["lines"]["HIGH"] = None
+    if scan:
+        previous = state.get("zones")
+        if previous is None:
+            previous = best_zones(history)
+        if not state.get("setup") and not state["position"] and not setup and allow_entry:
+            probe = state.pop("breakout_probe", None)
+            if probe and history and history[-1].time_ms == probe["first_close"]:
+                zone = probe["zone"]
+                if outside(zone, bar, "HIGH"):
+                    state["setup"] = dict(broken=bar.time_ms, line=zone["line"],
+                                          zone=zone, peak=None)
+            if not state.get("setup"):
+                zone = previous.get("HIGH")
+                if (zone and zone["confirmed"] and history
+                        and not outside(zone, history[-1], "HIGH")
+                        and outside(zone, bar, "HIGH")):
+                    state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone)
+        else:
+            state.pop("breakout_probe", None)
+        refresh_zones(state, history+[bar])
     state["cursor"] = bar.time_ms
 
 
@@ -91,6 +110,8 @@ NOTIONAL = MARGIN * LEVERAGE
 COST = 0.0011  # Same per-side fee plus slippage assumption as the replay.
 STOCKS = "NVDA AAPL GOOGL MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JNJ ASML MU COST AMD NFLX PLTR INTC CSCO IBM AMAT QCOM CRM LRCX GS BA DIS DELL HOOD COIN MSTR".split()
 logger = logging.getLogger(__name__)
+_HISTORY_CACHE = {}
+HISTORY_CAP = LOOKBACK + 176
 
 
 def select_symbols(markets, stable_ids, contracts):
@@ -155,6 +176,8 @@ def process(book, symbol, bars, i, enabled, partial=False):
     consumed = state.get("live_bar") == bar.time_ms
     if consumed and not state["position"]:
         if not partial:
+            refresh_zones(state, bars[max(0,i+1-LOOKBACK):i+1])
+            state.pop("breakout_probe", None)
             state["cursor"] = bar.time_ms
         return
     if partial and not state.get("setup") and not state["position"]:
@@ -167,7 +190,7 @@ def process(book, symbol, bars, i, enabled, partial=False):
     # closes, or immediately on a fill. A fill consumes this symbol/bar.
     working = dict(state, setup=deepcopy(state.get("setup")), lines=dict(state["lines"]),
                    closed=list(state["closed"])) if partial else state
-    advance(working, bars[max(0,i-90):i], bar, enabled and not consumed)
+    advance(working, bars[max(0,i-LOOKBACK):i], bar, enabled and not consumed, scan=not partial)
     if partial:
         if working["position"] is old and len(working["closed"]) == before:
             return
@@ -207,15 +230,38 @@ async def tick():
     forming = {}
     async def load(symbol):
         async with limit:
-            bars = await service._fetch_klines_window(symbol,"1h",175,end_time_ms=now)
-        bars = bars[1:]  # First bar supplies the prior close for carried-open validation.
-        if bars and not acceptable_prices(bars[-1]):
-            raise ValueError("Invalid latest hourly candle")
+            recent = await service._fetch_klines_window(symbol,"1h",175,end_time_ms=now)
+            if not recent:
+                raise ValueError("No recent candles")
+            merged = {b.time_ms:b for b in _HISTORY_CACHE.get(symbol, [])}
+            if merged and recent[0].time_ms > max(merged)+HOUR and symbol in groups["crypto"]:
+                merged.clear()
+            merged.update({b.time_ms:b for b in recent})
+            for _ in range(6):
+                if len(merged) >= HISTORY_CAP:
+                    break
+                oldest = min(merged)
+                older = await service._fetch_klines_window(symbol,"1h",200,end_time_ms=oldest)
+                added = {b.time_ms:b for b in older if b.time_ms < oldest}
+                if not added:
+                    break
+                merged.update(added)
+                if len(older) < 200:
+                    break
+        raw = sorted(merged.values(),key=lambda b:b.time_ms)[-HISTORY_CAP-1:]
+        if any(not acceptable_prices(b,raw[i-1],HOUR) for i,b in enumerate(raw) if i):
+            _HISTORY_CACHE.pop(symbol,None)
+            raise ValueError("Invalid hourly history")
+        bars = raw[1:]  # Prior candle retained for carried-open validation.
         if bars and bars[-1].time_ms == now//HOUR*HOUR:
             forming[symbol] = bars[-1]
         bars = [b for b in bars if b.time_ms+HOUR <= now]
-        if len(bars)<90 or any(not acceptable_prices(b) for b in bars[-91:]):
-            raise ValueError("Invalid hourly history")
+        if len(bars)<90:
+            raise ValueError("Insufficient hourly history")
+        if symbol in groups["crypto"] and any(b.time_ms-a.time_ms!=HOUR for a,b in zip(bars,bars[1:])):
+            _HISTORY_CACHE.pop(symbol,None)
+            raise ValueError("Missing crypto candle")
+        _HISTORY_CACHE[symbol] = [b for b in raw if b.time_ms+HOUR <= now]
         return bars
     results = await asyncio.gather(*(load(s) for s in tracked),return_exceptions=True)
     events = []
@@ -233,10 +279,11 @@ async def tick():
         if symbol in groups["crypto"] and any(b.time_ms-a.time_ms!=HOUR for a,b in zip(bars,bars[1:])):
             book["errors"][symbol] = "Missing crypto candle"
             continue
+        migrate_detector(st, bars[max(0,idx+1-LOOKBACK):idx+1])
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
-        st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-90:]]
-        st["prices"] = [[b.time_ms,b.close] for b in bars[-90:]]
+        st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-DISPLAY_BARS:]]
+        st["prices"] = [[b.time_ms,b.close] for b in bars[-DISPLAY_BARS:]]
     histories = dict(zip(tracked,results))
     for _,symbol,i in sorted(events):
         process(book,symbol,histories[symbol],i,symbol in active)
