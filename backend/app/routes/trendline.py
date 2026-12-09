@@ -13,13 +13,14 @@ def market_row(symbol, state, group, error):
         stage = "unavailable"
     elif state.get("position"):
         stage = "open"
-    elif setup.get("peak") is not None:
+    elif setup.get("peak") is not None or setup.get("trough") is not None:
         stage = "armed"
     elif setup:
         stage = "pullback"
     elif any((state.get("zones") or {}).values()):
         stage = "line"
     return dict(symbol=symbol, group=group, stage=stage, mark=state.get("mark"),
+                side=(state.get("position") or setup).get("side", "LONG") if state.get("position") or setup else None,
                 series=[p[1] for p in prices[-24:]])
 
 
