@@ -176,6 +176,8 @@ def process(book, symbol, bars, i, enabled, partial=False):
     consumed = state.get("live_bar") == bar.time_ms
     if consumed and not state["position"]:
         if not partial:
+            refresh_zones(state, bars[max(0,i+1-LOOKBACK):i+1])
+            state.pop("breakout_probe", None)
             state["cursor"] = bar.time_ms
         return
     if partial and not state.get("setup") and not state["position"]:
