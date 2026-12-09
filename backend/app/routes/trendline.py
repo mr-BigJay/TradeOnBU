@@ -17,7 +17,7 @@ def market_row(symbol, state, group, error):
         stage = "armed"
     elif setup:
         stage = "pullback"
-    elif (state.get("lines") or {}).get("HIGH"):
+    elif any((state.get("zones") or {}).values()):
         stage = "line"
     return dict(symbol=symbol, group=group, stage=stage, mark=state.get("mark"),
                 series=[p[1] for p in prices[-24:]])
