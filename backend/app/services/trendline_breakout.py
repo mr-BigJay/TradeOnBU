@@ -32,16 +32,21 @@ def refresh_zones(state, bars):
 
 
 def migrate_detector(state, history):
-    if state.get("detector_version") == 3:
+    if state.get("detector_version") == 4:
         return
-    # Retain paper history/open positions and already valid V2 setups.
-    # A legacy pending entry without a qualifying structural span must not fill.
+    # Preserve open trades and journal. Revalidate pending anchors under
+    # the shorter window, using candle timestamps (also for equity sessions).
     setup = state.get("setup") or {}
-    if not state.get("position") and (setup.get("zone") or {}).get("span", 0) < MIN_SPAN:
+    zone = setup.get("zone") or {}
+    anchors = zone.get("line") or []
+    available = {bar.time_ms for bar in history[-LOOKBACK:]}
+    valid = (zone.get("span", 0) >= MIN_SPAN and len(anchors) == 2
+             and all(anchor[0] in available for anchor in anchors))
+    if not state.get("position") and not valid:
         state["setup"] = None
     state.pop("breakout_probe", None)
     refresh_zones(state, history)
-    state["detector_version"] = 3
+    state["detector_version"] = 4
 
 
 def advance(state, history, bar, allow_entry=True, scan=True):
