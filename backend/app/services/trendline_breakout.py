@@ -2,7 +2,6 @@
 import asyncio
 import json
 import logging
-from copy import deepcopy
 
 import httpx
 import os
@@ -10,7 +9,7 @@ from pathlib import Path
 from time import time
 
 from app.domain.candle_quality import acceptable_prices
-from app.services.trendline_structure import (best_zones, outside, projected,
+from app.services.trendline_structure import (best_zones, projected,
                                               LOOKBACK, DISPLAY_BARS, MIN_SPAN)
 from app.services.market_data import MarketDataService
 
@@ -47,6 +46,14 @@ def migrate_detector(state, history):
     state.pop("breakout_probe", None)
     refresh_zones(state, history)
     state["detector_version"] = 4
+
+
+def migrate_execution(state):
+    if state.get("execution_version") == 24:
+        return
+    state["setup"] = None
+    state.pop("breakout_probe", None)
+    state["execution_version"] = 24
 
 
 def body_breakout(zone, bar, kind):
@@ -92,7 +99,7 @@ def advance(state, history, bar, allow_entry=True, scan=True):
     # confirmation close; no earlier wick on that candle can fill or exit it.
     pos = state.get("position")
     had_position = bool(pos)
-    if pos and bar.time_ms >= pos["opened"] - (0 if "notional" in pos else HOUR):
+    if pos and bar.time_ms >= pos.get("opened",0):
         long = pos["side"] == "LONG"
         stop, target = pos["stop"], pos["target"]
         def finish(p, price, reason):
@@ -350,6 +357,7 @@ async def tick():
             book["errors"][symbol] = "Missing crypto candle"
             continue
         migrate_detector(st, bars[max(0,idx+1-LOOKBACK):idx+1])
+        migrate_execution(st)
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
         st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-DISPLAY_BARS:]]
