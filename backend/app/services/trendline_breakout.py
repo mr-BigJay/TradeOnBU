@@ -1,0 +1,264 @@
+"""Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
+import asyncio
+import json
+import logging
+from copy import deepcopy
+
+import httpx
+import os
+from pathlib import Path
+from time import time
+
+from app.domain.candle_quality import acceptable_prices
+from app.services.ict_structure import find_swings
+from app.services.market_data import MarketDataService
+
+HOUR = 3_600_000
+REPORT = Path(os.getenv("DATA_DIR", "data")) / "trendline-paper.json"
+
+
+def projected(line, t):
+    (a, p), (b, q) = line
+    return q + (q - p) * (t - b) / (b - a)
+
+
+def candidate(bars, kind):
+    points = [p for p in find_swings(bars) if p.kind == kind]
+    sign = 1 if kind == "HIGH" else -1
+    for j in range(len(points) - 1, 0, -1):
+        b = points[j]
+        for a in reversed(points[:j]):
+            if b.index - a.index < 3 or sign * (b.price - a.price) >= 0:
+                continue
+            line = [[a.time_ms, a.price], [b.time_ms, b.price]]
+            if all(sign * (c.close - projected(line, c.time_ms)) <= 0 for c in bars[a.index:]):
+                return line
+    return None
+
+
+def advance(state, history, bar, allow_entry=True):
+    pos = state["position"]
+    if pos:
+        long = pos["side"] == "LONG"
+        stop, target = pos["stop"], pos["target"]
+        hit_stop = bar.low <= stop if long else bar.high >= stop
+        hit_target = bar.high >= target if long else bar.low <= target
+        if hit_stop or hit_target:
+            price = (min(bar.open, stop) if long else max(bar.open, stop)) if hit_stop else target
+            state["closed"].append(dict(pos, exit=price, ended=bar.time_ms + HOUR,
+                                        reason="SL" if hit_stop else "TP"))
+            state["position"] = None
+    setup = state.get("setup")
+    if setup and allow_entry and not state["position"]:
+        if setup.get("peak") is None:
+            pivot = history[-3] if len(history) >= 5 else None
+            if (pivot and pivot.time_ms >= setup["broken"]
+                    and pivot.high == max(c.high for c in history[-5:])):
+                setup["peak"] = pivot.high
+                setup["low"] = min(c.low for c in history[-2:])
+        if setup.get("peak") is not None:
+            if bar.high > setup["peak"]:
+                entry = max(bar.open, setup["peak"])
+                stop = setup["low"] * 0.9999
+                target = entry + 2 * (entry - stop)
+                trade = dict(side="LONG", entry=entry, stop=stop, target=target,
+                             opened=bar.time_ms, line=setup["line"])
+                if bar.low <= stop or bar.high >= target:
+                    stopped = bar.low <= stop
+                    state["closed"].append(dict(trade, exit=stop if stopped else target,
+                                                ended=bar.time_ms + HOUR, reason="SL" if stopped else "TP"))
+                else:
+                    state["position"] = trade
+                state["setup"] = None
+            else:
+                setup["low"] = min(setup["low"], bar.low)
+    elif not allow_entry:
+        state["setup"] = None
+    state["lines"]["LOW"] = None
+    if not state.get("setup") and not state["position"] and not setup and allow_entry:
+        line = state["lines"].get("HIGH") or candidate(history, "HIGH")
+        state["lines"]["HIGH"] = line
+        if line and bar.close > projected(line, bar.time_ms):
+            state["setup"] = dict(broken=bar.time_ms, line=line, peak=None)
+            state["lines"]["HIGH"] = None
+    state["cursor"] = bar.time_ms
+
+
+BOOK = REPORT.parent / "trendline-live" / "paper-v1.json"
+MARGIN = 25.0
+LEVERAGE = 5
+NOTIONAL = MARGIN * LEVERAGE
+COST = 0.0011  # Same per-side fee plus slippage assumption as the replay.
+STOCKS = "NVDA AAPL GOOGL MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JNJ ASML MU COST AMD NFLX PLTR INTC CSCO IBM AMAT QCOM CRM LRCX GS BA DIS DELL HOOD COIN MSTR".split()
+logger = logging.getLogger(__name__)
+
+
+def select_symbols(markets, stable_ids, contracts):
+    result = []
+    for coin in markets:
+        contract = coin["symbol"].upper() + "USDT"
+        if coin["id"] not in stable_ids and contract in contracts and contract not in result:
+            result.append(contract)
+        if len(result) == 30:
+            return result
+    raise ValueError("Insufficient ranked Bitunix contracts")
+
+
+def save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, allow_nan=False))
+    tmp.replace(path)
+
+
+async def rankings(service):
+    base = "https://api.coingecko.com/api/v3/coins/markets"
+    async with httpx.AsyncClient(timeout=20) as client:
+        async def markets(**params):
+            response = await client.get(base, params=dict(vs_currency="usd", order="market_cap_desc",
+                                                          per_page=100, page=1, **params))
+            response.raise_for_status()
+            return response.json()
+
+        ranked, stables, response = await asyncio.gather(
+            markets(), markets(category="stablecoins"),
+            client.get(service.settings.bitunix_futures_base + "/api/v1/futures/market/trading_pairs"))
+        response.raise_for_status()
+        pairs = response.json()
+        if pairs["code"] != 0:
+            raise ValueError("Bitunix contracts unavailable")
+        contracts = {p["symbol"] for p in pairs["data"] if p.get("symbolStatus") == "OPEN" and int(p["maxLeverage"]) >= LEVERAGE}
+        stocks = [s+"USDT" for s in STOCKS if s+"USDT" in contracts][:30]
+        if len(stocks) < 30:
+            raise ValueError(f"Only {len(stocks)} approved equity contracts available")
+        return {"crypto": select_symbols(ranked, {p["id"] for p in stables}, contracts - {s+"USDT" for s in STOCKS}), "stocks": stocks}
+
+
+def account(book):
+    positions = [s for s in book["states"].values() if s["position"]]
+    floating = sum(NOTIONAL*(s["mark"]/s["position"]["entry"]-1) for s in positions)
+    equity = book["balance"] + floating
+    return dict(balance=book["balance"], equity=equity, reserved=MARGIN*len(positions),
+                free=equity-MARGIN*len(positions), floating=floating, positions=len(positions))
+
+
+def settle(book, trade):
+    ratio = trade["exit"]/trade["entry"]
+    trade["net"] = NOTIONAL * ((ratio-1) - COST*(1+ratio))
+    # Entry cost was booked on opening.
+    book["balance"] += trade["net"] + NOTIONAL*COST
+
+
+def process(book, symbol, bars, i, enabled, partial=False):
+    state = book["states"][symbol]
+    bar = bars[i]
+    state["mark"] = bar.close
+    consumed = state.get("live_bar") == bar.time_ms
+    if consumed and not state["position"]:
+        if not partial:
+            state["cursor"] = bar.time_ms
+        return
+    if partial and not state.get("setup") and not state["position"]:
+        return
+    original_cursor = state["cursor"]
+    before = len(state["closed"])
+    old = state["position"]
+    # Run the identical strategy first. Admit a new fill only with available margin.
+    # Partial OHLC is cumulative. Commit setup changes only after the hour
+    # closes, or immediately on a fill. A fill consumes this symbol/bar.
+    working = dict(state, setup=deepcopy(state.get("setup")), lines=dict(state["lines"]),
+                   closed=list(state["closed"])) if partial else state
+    advance(working, bars[max(0,i-90):i], bar, enabled and not consumed)
+    if partial:
+        if working["position"] is old and len(working["closed"]) == before:
+            return
+        state.update(working, cursor=original_cursor, live_bar=bar.time_ms)
+    added = state["closed"][before:]
+    if old and added:
+        settle(book, added.pop(0))
+    new = state["position"] if state["position"] is not old else None
+    if new or added:
+        state["position"] = None
+        if account(book)["free"] >= MARGIN + NOTIONAL*COST:
+            book["balance"] -= NOTIONAL*COST
+            state["position"] = new
+            for trade in added:
+                settle(book, trade)
+        elif added:
+            del state["closed"][-len(added):]
+
+
+async def tick():
+    service = MarketDataService()
+    book = json.loads(BOOK.read_text()) if BOOK.exists() else dict(balance=1000., states={}, updated=0)
+    if time()-book["updated"] >= 86400:
+        try:
+            groups = await rankings(service)
+        except Exception:
+            if "groups" not in book:
+                raise
+            logger.exception("Using cached market list")
+        else:
+            book.update(groups=groups, updated=int(time()))
+    groups = book["groups"]
+    active = groups["crypto"] + groups["stocks"]
+    tracked = active + [s for s,v in book["states"].items() if s not in active and v["position"]]
+    now = int(time()*1000)
+    limit = asyncio.Semaphore(4)
+    forming = {}
+    async def load(symbol):
+        async with limit:
+            bars = await service._fetch_klines_window(symbol,"1h",175,end_time_ms=now)
+        bars = bars[1:]  # First bar supplies the prior close for carried-open validation.
+        if bars and not acceptable_prices(bars[-1]):
+            raise ValueError("Invalid latest hourly candle")
+        if bars and bars[-1].time_ms == now//HOUR*HOUR:
+            forming[symbol] = bars[-1]
+        bars = [b for b in bars if b.time_ms+HOUR <= now]
+        if len(bars)<90 or any(not acceptable_prices(b) for b in bars[-91:]):
+            raise ValueError("Invalid hourly history")
+        return bars
+    results = await asyncio.gather(*(load(s) for s in tracked),return_exceptions=True)
+    events = []
+    book["errors"] = {}
+    for symbol,bars in zip(tracked,results):
+        if isinstance(bars, BaseException):
+            book["errors"][symbol] = str(bars)[:160]
+            continue
+        st = book["states"].setdefault(symbol,dict(cursor=bars[-2].time_ms,position=None,
+                                                    lines={},closed=[],mark=bars[-1].close))
+        idx = next((i for i,b in enumerate(bars) if b.time_ms==st["cursor"]),None)
+        if idx is None or any(b.time_ms<=a.time_ms for a,b in zip(bars,bars[1:])):
+            book["errors"][symbol] = "History gap"
+            continue
+        if symbol in groups["crypto"] and any(b.time_ms-a.time_ms!=HOUR for a,b in zip(bars,bars[1:])):
+            book["errors"][symbol] = "Missing crypto candle"
+            continue
+        for i in range(idx+1,len(bars)):
+            events.append((bars[i].time_ms,symbol,i))
+        st["prices"] = [[b.time_ms,b.close] for b in bars[-90:]]
+    histories = dict(zip(tracked,results))
+    for _,symbol,i in sorted(events):
+        process(book,symbol,histories[symbol],i,symbol in active)
+    for symbol in sorted(forming):
+        if symbol in book["errors"]:
+            continue
+        bars = histories[symbol] + [forming[symbol]]
+        process(book,symbol,bars,len(bars)-1,symbol in active,partial=True)
+    book["checked"] = int(time())
+    save(BOOK,book)
+
+
+async def run_worker():
+    BOOK.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        started = time()
+        try:
+            await tick()
+        except Exception:
+            logger.exception("Trendline paper tick failed")
+        await asyncio.sleep(max(5, 60 - (time() - started)))
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(run_worker())
