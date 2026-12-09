@@ -1,3 +1,4 @@
+import { TrendlinePage } from "./TrendlinePage";
 import { RangeBreakPage } from "./RangeBreakPage";
 import { SilverReportPage } from "./SilverReportPage";
 import { GoldReportPage } from "./GoldReportPage";
@@ -12,7 +13,7 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "trendline" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
 type NavItem = { id: Page; label: string; short: string };
 
@@ -25,6 +26,7 @@ const NAV: NavItem[] = [
 ];
 
 const MENU: NavItem[] = [
+  { id: "trendline", label: "ترندلاین", short: "TL" },
   { id: "silver", label: "ربات نقره آلپاری", short: "Ag" },
   { id: "gold", label: "ربات طلای آلپاری", short: "Au" },
   { id: "rangebreak", label: "RangeBreak A/B", short: "RB" },
@@ -167,6 +169,7 @@ export default function App() {
         )}
         {page === "silver" && <SilverReportPage />}
         {page === "gold" && <GoldReportPage />}
+        {page === "trendline" && <TrendlinePage />}
         {page === "rangebreak" && <RangeBreakPage />}
         {page === "behdark" && <BehDarkPage />}
         {page === "bitunix" && <BitunixAccountPage />}
