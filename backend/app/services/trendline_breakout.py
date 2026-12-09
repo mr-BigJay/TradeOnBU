@@ -2,7 +2,6 @@
 import asyncio
 import json
 import logging
-from copy import deepcopy
 
 import httpx
 import os
@@ -10,7 +9,7 @@ from pathlib import Path
 from time import time
 
 from app.domain.candle_quality import acceptable_prices
-from app.services.trendline_structure import (best_zones, outside, projected,
+from app.services.trendline_structure import (best_zones, projected,
                                               LOOKBACK, DISPLAY_BARS, MIN_SPAN)
 from app.services.market_data import MarketDataService
 
@@ -49,94 +48,147 @@ def migrate_detector(state, history):
     state["detector_version"] = 4
 
 
+def migrate_execution(state):
+    if state.get("execution_version") == 24:
+        return
+    state["setup"] = None
+    state.pop("breakout_probe", None)
+    state["execution_version"] = 24
+
+
+def body_breakout(zone, bar, kind):
+    """Directional close with >= 2/3 of the real body beyond the outer edge."""
+    sign = 1 if kind == "HIGH" else -1
+    body = sign*(bar.close-bar.open)
+    if body <= 0:
+        return False
+    boundary = projected(zone["line"], bar.time_ms) + sign*zone["half_width"]
+    return 3*sign*(bar.close-boundary) >= 2*body
+
+
+def last_swing_stop(history, bar, long):
+    """Most recent confirmed five-candle swing, not breached since its formation."""
+    candles = history[-LOOKBACK:] + [bar]
+    for i in range(len(candles)-3, 1, -1):
+        window = candles[i-2:i+3]
+        p = candles[i].low if long else candles[i].high
+        extreme = min(c.low for c in window) if long else max(c.high for c in window)
+        if p != extreme:
+            continue
+        if long and min(c.low for c in candles[i+1:]) >= p and p < bar.close:
+            return p*.9999
+        if not long and max(c.high for c in candles[i+1:]) <= p and p > bar.close:
+            return p*1.0001
+    return None
+
+
+def position_notional(pos):
+    return pos.get("notional", NOTIONAL)
+
+
+def risk_valid(entry, stop, target, long):
+    return min(entry, stop, target) > 0 and (stop < entry < target if long else target < entry < stop)
+
+
+def cancel_limit(pos):
+    return dict(pos, pending_margin=0.0, limit_price=None)
+
+
 def advance(state, history, bar, allow_entry=True, scan=True):
-    pos = state["position"]
-    if pos:
+    # scan=True only for closed hourly candles. A new position starts at the
+    # confirmation close; no earlier wick on that candle can fill or exit it.
+    pos = state.get("position")
+    had_position = bool(pos)
+    if pos and bar.time_ms >= pos.get("opened",0):
         long = pos["side"] == "LONG"
         stop, target = pos["stop"], pos["target"]
-        hit_stop = bar.low <= stop if long else bar.high >= stop
-        hit_target = bar.high >= target if long else bar.low <= target
-        if hit_stop or hit_target:
-            price = (min(bar.open, stop) if long else max(bar.open, stop)) if hit_stop else target
-            state["closed"].append(dict(pos, exit=price, ended=bar.time_ms + HOUR,
-                                        reason="SL" if hit_stop else "TP"))
+        def finish(p, price, reason):
+            state["closed"].append(dict(cancel_limit(p), exit=price,
+                                        ended=bar.time_ms+HOUR, reason=reason))
             state["position"] = None
-    setup = state.get("setup")
-    if setup and allow_entry and not state["position"]:
-        side = setup.get("side", "LONG")  # Legacy pending setups were LONG.
-        long = side == "LONG"
-        trigger_key, swing_key = ("peak", "low") if long else ("trough", "high")
-        if setup.get(trigger_key) is None:
-            pivot = history[-3] if len(history) >= 5 else None
-            if pivot and pivot.time_ms >= setup["broken"]:
-                if long and pivot.high == max(c.high for c in history[-5:]):
-                    setup["peak"] = pivot.high
-                    setup["low"] = min(c.low for c in history[-2:])
-                elif not long and pivot.low == min(c.low for c in history[-5:]):
-                    setup["trough"] = pivot.low
-                    setup["high"] = max(c.high for c in history[-2:])
-        trigger = setup.get(trigger_key)
-        if trigger is not None:
-            crossed = bar.high > trigger if long else bar.low < trigger
-            if crossed:
-                entry = max(bar.open, trigger) if long else min(bar.open, trigger)
-                stop = setup[swing_key] * (0.9999 if long else 1.0001)
-                target = entry + 2 * (entry - stop)
-                # Reject impossible prices or inverted risk, including extreme gaps.
-                if min(entry, stop, target) > 0 and (stop < entry if long else stop > entry):
-                    trade = dict(side=side, entry=entry, stop=stop, target=target,
-                                 opened=bar.time_ms, line=setup["line"], zone=setup.get("zone"))
-                    hit_stop = bar.low <= stop if long else bar.high >= stop
-                    hit_target = bar.high >= target if long else bar.low <= target
-                    if hit_stop or hit_target:
-                        state["closed"].append(dict(trade, exit=stop if hit_stop else target,
-                                                    ended=bar.time_ms + HOUR,
-                                                    reason="SL" if hit_stop else "TP"))
-                    else:
-                        state["position"] = trade
-                state["setup"] = None
+
+        # A gap beyond the stop/target takes precedence over a resting add.
+        same_add_bar = pos.get("added_bar") == bar.time_ms
+        gap_stop = bar.open <= stop if long else bar.open >= stop
+        gap_target = bar.open >= target if long else bar.open <= target
+        if not same_add_bar and gap_stop:
+            finish(pos, bar.open, "SL")
+        elif not same_add_bar and gap_target:
+            finish(pos, target, "TP")
+        else:
+            if pos.get("pending_margin", 0):
+                limit = projected(pos["line"], bar.time_ms)
+                # Reprice at each new hourly candle, never switch to a new line.
+                first = pos["first_entry"]
+                eligible = stop < limit < first if long else first < limit < stop
+                if not eligible:
+                    pos = cancel_limit(pos)
+                else:
+                    pos = dict(pos, limit_price=limit)
+                    touched = bar.low <= limit if long else bar.high >= limit
+                    if touched:
+                        # Conservative fill at the limit, no assumed gap improvement.
+                        extra = pos["pending_margin"]*LEVERAGE
+                        n = position_notional(pos)+extra
+                        qty = position_notional(pos)/pos["entry"]+extra/limit
+                        avg = n/qty
+                        new_target = avg+2*(avg-stop)
+                        if risk_valid(avg,stop,new_target,long):
+                            pos = dict(cancel_limit(pos), entry=avg, target=new_target,
+                                       notional=n, second_entry=limit, added_bar=bar.time_ms)
+                            same_add_bar = True
+                        else:
+                            pos = cancel_limit(pos)
+            stop_hit = bar.low <= stop if long else bar.high >= stop
+            # Cumulative hourly OHLC cannot prove a favorable extreme happened
+            # AFTER the add. On that hour only accept a favorable observed close.
+            target_hit = ((bar.close >= pos["target"] if long else bar.close <= pos["target"])
+                          if same_add_bar else
+                          (bar.high >= pos["target"] if long else bar.low <= pos["target"]))
+            if stop_hit:
+                finish(pos, stop, "SL")
+            elif target_hit:
+                finish(pos, pos["target"], "TP")
             else:
-                setup[swing_key] = (min(setup[swing_key], bar.low) if long
-                                    else max(setup[swing_key], bar.high))
-    elif not allow_entry:
-        state["setup"] = None
+                state["position"] = pos
     if scan:
         previous = state.get("zones")
         if previous is None:
             previous = best_zones(history)
-        if not state.get("setup") and not state["position"] and not setup and allow_entry:
-            probe = state.pop("breakout_probe", None)
-            if probe and history and history[-1].time_ms == probe["first_close"]:
-                zone = probe["zone"]
-                kind = probe.get("kind", "HIGH")  # Legacy probes were HIGH.
-                if outside(zone, bar, kind):
-                    side = "LONG" if kind == "HIGH" else "SHORT"
-                    state["setup"] = dict(broken=bar.time_ms, line=zone["line"],
-                                          zone=zone, side=side)
-            if not state.get("setup"):
-                candidates = []
-                for kind in ("HIGH", "LOW"):
-                    zone = previous.get(kind)
-                    if (zone and zone["confirmed"] and history
-                            and not outside(zone, history[-1], kind)
-                            and outside(zone, bar, kind)):
-                        candidates.append((kind, zone))
-                # One pending setup / position per symbol as before. If both
-                # directions trigger, select the higher structural score;
-                # skip an exact tie rather than arbitrarily preferring a side.
-                candidates.sort(key=lambda item: item[1].get("score", 0), reverse=True)
-                if candidates and (len(candidates) == 1 or
-                        candidates[0][1].get("score", 0) > candidates[1][1].get("score", 0)):
-                    kind, zone = candidates[0]
-                    state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone, kind=kind)
-        else:
-            state.pop("breakout_probe", None)
+        # Discard obsolete V2.3 pending triggers; preserve open legacy trades.
+        state["setup"] = None
+        state.pop("breakout_probe", None)
+        if not had_position and not state.get("position") and allow_entry and history:
+            candidates = [(kind, zone) for kind in ("HIGH", "LOW")
+                          if (zone := previous.get(kind)) and zone["confirmed"]
+                          and body_breakout(zone,bar,kind)
+                          and not body_breakout(zone,history[-1],kind)]
+            candidates.sort(key=lambda item:item[1].get("score",0),reverse=True)
+            if candidates and (len(candidates)==1 or
+                    candidates[0][1].get("score",0)>candidates[1][1].get("score",0)):
+                kind, zone = candidates[0]
+                long = kind == "HIGH"
+                entry = bar.close
+                stop = last_swing_stop(history,bar,long)
+                if stop is not None:
+                    target = entry+2*(entry-stop)
+                    if risk_valid(entry,stop,target,long):
+                        limit = projected(zone["line"],bar.time_ms+HOUR)
+                        eligible = stop < limit < entry if long else entry < limit < stop
+                        state["position"] = dict(side="LONG" if long else "SHORT",
+                            entry=entry, first_entry=entry, stop=stop,target=target,
+                            opened=bar.time_ms+HOUR,line=zone["line"],zone=zone,
+                            notional=FIRST_MARGIN*LEVERAGE,
+                            pending_margin=LIMIT_MARGIN if eligible else 0.0,
+                            limit_price=limit if eligible else None)
         refresh_zones(state, history+[bar])
-    state["cursor"] = bar.time_ms
+        state["cursor"] = bar.time_ms
 
 
 BOOK = REPORT.parent / "trendline-live" / "paper-v1.json"
 MARGIN = 25.0
+FIRST_MARGIN = 10.0
+LIMIT_MARGIN = 15.0
 LEVERAGE = 5
 NOTIONAL = MARGIN * LEVERAGE
 COST = 0.0011  # Same per-side fee plus slippage assumption as the replay.
@@ -190,20 +242,25 @@ async def rankings(service):
 
 def account(book):
     positions = [s for s in book["states"].values() if s["position"]]
-    floating = sum(NOTIONAL * (s["mark"]/s["position"]["entry"]-1)
+    floating = sum(position_notional(s["position"]) * (s["mark"]/s["position"]["entry"]-1)
                    * (-1 if s["position"].get("side") == "SHORT" else 1)
                    for s in positions)
+    used = sum(position_notional(s["position"])/LEVERAGE for s in positions)
+    pending = sum(s["position"].get("pending_margin",0) for s in positions)
     equity = book["balance"] + floating
-    return dict(balance=book["balance"], equity=equity, reserved=MARGIN*len(positions),
-                free=equity-MARGIN*len(positions), floating=floating, positions=len(positions))
+    return dict(balance=book["balance"],equity=equity,reserved=used+pending,
+                used_margin=used,pending_margin=pending,
+                free=equity-used-pending-pending*LEVERAGE*COST,
+                floating=floating,positions=len(positions))
 
 
 def settle(book, trade):
+    n = position_notional(trade)
     ratio = trade["exit"]/trade["entry"]
     direction = -1 if trade.get("side") == "SHORT" else 1
-    trade["net"] = NOTIONAL * (direction*(ratio-1) - COST*(1+ratio))
-    # Entry cost was booked on opening.
-    book["balance"] += trade["net"] + NOTIONAL*COST
+    trade["net"] = n*(direction*(ratio-1)-COST*(1+ratio))
+    # All actual entry fees have already been booked.
+    book["balance"] += trade["net"]+n*COST
 
 
 def process(book, symbol, bars, i, enabled, partial=False):
@@ -211,40 +268,23 @@ def process(book, symbol, bars, i, enabled, partial=False):
     bar = bars[i]
     state["mark"] = bar.close
     consumed = state.get("live_bar") == bar.time_ms
-    if consumed and not state["position"]:
-        if not partial:
-            refresh_zones(state, bars[max(0,i+1-LOOKBACK):i+1])
-            state.pop("breakout_probe", None)
-            state["cursor"] = bar.time_ms
+    old = state.get("position")
+    if partial and not old:
         return
-    if partial and not state.get("setup") and not state["position"]:
-        return
-    original_cursor = state["cursor"]
+    if old and not enabled and old.get("pending_margin",0):
+        old = state["position"] = cancel_limit(old)
     before = len(state["closed"])
-    old = state["position"]
-    # Run the identical strategy first. Admit a new fill only with available margin.
-    # Partial OHLC is cumulative. Commit setup changes only after the hour
-    # closes, or immediately on a fill. A fill consumes this symbol/bar.
-    working = dict(state, setup=deepcopy(state.get("setup")), lines=dict(state["lines"]),
-                   closed=list(state["closed"])) if partial else state
-    advance(working, bars[max(0,i-LOOKBACK):i], bar, enabled and not consumed, scan=not partial)
-    if partial:
-        if working["position"] is old and len(working["closed"]) == before:
-            return
-        state.update(working, cursor=original_cursor, live_bar=bar.time_ms)
-    added = state["closed"][before:]
-    if old and added:
-        settle(book, added.pop(0))
-    new = state["position"] if state["position"] is not old else None
-    if new or added:
-        state["position"] = None
-        if account(book)["free"] >= MARGIN + NOTIONAL*COST:
-            book["balance"] -= NOTIONAL*COST
-            state["position"] = new
-            for trade in added:
-                settle(book, trade)
-        elif added:
-            del state["closed"][-len(added):]
+    old_n = position_notional(old) if old else 0
+    allow = enabled and not consumed and account(book)["free"] >= MARGIN+NOTIONAL*COST
+    advance(state,bars[max(0,i-LOOKBACK):i],bar,allow,scan=not partial)
+    if len(state["closed"]) > before:
+        trade = state["closed"][-1]
+        # An add and a stop may occur on one bar; debit its entry fee too.
+        book["balance"] -= max(0,position_notional(trade)-old_n)*COST
+        settle(book,trade)
+        state["live_bar"] = bar.time_ms
+    elif state.get("position"):
+        book["balance"] -= max(0,position_notional(state["position"])-old_n)*COST
 
 
 async def tick():
@@ -317,6 +357,7 @@ async def tick():
             book["errors"][symbol] = "Missing crypto candle"
             continue
         migrate_detector(st, bars[max(0,idx+1-LOOKBACK):idx+1])
+        migrate_execution(st)
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
         st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-DISPLAY_BARS:]]

@@ -6,10 +6,10 @@ type Pair = [number, number];
 type Bar = [number, number, number, number, number];
 type Zone = {line:Pair[];half_width:number;atr:number;angle:number;span:number;score:number;kind:"HIGH"|"LOW";confirmed:boolean;clusters:{first:number;last:number;raw:number;reaction_atr:number}[];last_touch:number};
 type Side = "LONG"|"SHORT";
-type Trade = {side?:Side;opened:number; entry:number; stop:number; target:number; exit?:number; net?:number; line?:Pair[];zone?:Zone};
+type Trade = {side?:Side;first_entry?:number;second_entry?:number;pending_margin?:number;limit_price?:number|null;notional?:number;opened:number; entry:number; stop:number; target:number; exit?:number; net?:number; line?:Pair[];zone?:Zone};
 const stages = {open:"پوزیشن باز", armed:"در انتظار شکست پیوت", pullback:"در انتظار پیوت و اصلاح", line:"ناحیه ساختاری فعال", scanning:"در جست‌وجوی خط", unavailable:"داده در دسترس نیست"};
 type Market = {side?:Side|null;symbol:string;group:string;stage:keyof typeof stages;mark:number|null;series:number[]};
-type Report = {ready:boolean;checked?:number;markets?:Market[];account?:{equity:number;balance:number;reserved:number;free:number;positions:number};candles?:Bar[];position?:Trade;closed?:Trade[];lines?:{HIGH?:Pair[];LOW?:Pair[]};zones?:{HIGH?:Zone|null;LOW?:Zone|null};history_bars?:number;setup?:{side?:Side;line:Pair[];peak?:number;trough?:number;zone?:Zone};cursor?:number};
+type Report = {ready:boolean;checked?:number;markets?:Market[];account?:{equity:number;balance:number;reserved:number;used_margin?:number;pending_margin?:number;free:number;positions:number};candles?:Bar[];position?:Trade;closed?:Trade[];lines?:{HIGH?:Pair[];LOW?:Pair[]};zones?:{HIGH?:Zone|null;LOW?:Zone|null};history_bars?:number;setup?:{side?:Side;line:Pair[];peak?:number;trough?:number;zone?:Zone};cursor?:number};
 const direction=(s:Side|undefined|null)=>s?<strong dir="ltr" style={{color:s==="SHORT"?"#f0788f":"#45ddba"}}>{s}</strong>:null;
 const num=(n:number|undefined|null)=> n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:7});
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -25,7 +25,8 @@ function CandleChart({report}:{report:Report}){
   if(!bars?.length)return <p className="tl-empty">در انتظار اولین مجموعهٔ کندل‌های یک‌ساعته</p>;
   const first=bars[0][0],last=bars[bars.length-1][0],line=report.position?.line||report.setup?.line;
   const zones=[report.zones?.HIGH,report.zones?.LOW].filter((z):z is Zone=>!!z);
-  const levels=report.position ? [[report.position.entry,"ورود","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] as const : [];
+  const levels: [number,string,string][] = report.position ? [[report.position.entry,"AVG","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] : [];
+  if(report.position?.limit_price!=null) levels.push([report.position.limit_price,"LIMIT","#eab308"]);
   const value=(t:number,l:Pair[]=line!)=>l[0][1]+(l[1][1]-l[0][1])*(t-l[0][0])/(l[1][0]-l[0][0]);
   const start=line?.length===2?Math.max(first,line[0][0]):first;
   const values=[...bars.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),...(line?.length===2?[value(start),value(last)]:[]),...zones.flatMap(z=>[value(Math.max(first,z.line[0][0]),z.line)+z.half_width,value(Math.max(first,z.line[0][0]),z.line)-z.half_width,value(last,z.line)+z.half_width,value(last,z.line)-z.half_width])];
@@ -63,12 +64,12 @@ export function TrendlinePage(){
   const active=markets.find(m=>m.symbol===symbol),r=loaded===symbol?data:undefined,acc=data?.account;
   const trades=r?.position?[r.position,...(r.closed||[])]:r?.closed||[];
   return <section className="tl" dir="rtl"><header className="tl-head"><div><small>BITUNIX  /  PAPER</small><h1>اسکنر ترندلاین</h1></div><div className="tl-status">{failed?"خطای دریافت گزارش":data?.checked?(Date.now()/1000-data.checked>180?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(data.checked*1000):"در انتظار گزارش"}</div></header>
-  <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین درگیر",num(acc?.reserved),"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین هر ورود","25","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
+  <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین مصرفی / رزرو",`${num(acc?.used_margin??acc?.reserved)} / ${num(acc?.pending_margin)}`,"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین دو مرحله","10 + 15","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
   <div className="tl-grid"><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
   <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
   <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]} {direction(m.side)}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
   <aside className="tl-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
-  {r?<><CandleChart report={r}/><div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
+  {r?<><CandleChart report={r}/><div className="tl-zone-info"><small>Structural V2.4 · {r.history_bars??0} کندل بررسی‌شده</small>
     {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
       <span dir="ltr">{z.score}/100 · {Math.abs(z.angle)}° · {z.span} bars · ±{num(z.half_width)} · {z.clusters.length} clusters</span>
@@ -77,5 +78,6 @@ export function TrendlinePage(){
     {!r.zones?.LOW&&!r.zones?.HIGH&&<small>ناحیه معتبر ساختاری پیدا نشد.</small>}
     </div></>:<p className="tl-empty">در حال دریافت چارت</p>}
   <div className="tl-levels">{[[r?.setup?.side==="SHORT"?"کف ورود":"سطح ورود",r?.setup?.trough??r?.setup?.peak??r?.position?.entry],["حد ضرر",r?.position?.stop],["هدف",r?.position?.target]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{num(v as number|undefined)}</b></div>)}</div>
+  {r?.position?.first_entry!=null&&<div className="tl-levels">{[["ورود اول (۱۰ تتر)",r.position.first_entry],["ورود دوم (۱۵ تتر)",r.position.second_entry??r.position.limit_price],["وضعیت ورود دوم",r.position.second_entry!=null?"انجام شد":r.position.pending_margin?"لیمیت فعال":"لغو / غیرفعال"]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{typeof v==="string"?v:num(v as number|null|undefined)}</b></div>)}</div>}
   <section className="tl-trades"><h2>معاملات این نماد</h2>{trades.length?<div className="tl-scroll"><table><thead><tr>{["ورود (تهران)","جهت","قیمت ورود","خروج","خالص (تتر)"].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>{trades.map(t=><tr key={t.opened}><td>{stamp(t.opened)}</td><td>{direction(t.side??"LONG")}</td><td>{num(t.entry)}</td><td>{t.exit===undefined?"باز":num(t.exit)}</td><td>{num(t.net)}</td></tr>)}</tbody></table></div>:<p>هنوز معامله‌ای برای این نماد ثبت نشده است.</p>}</section></aside></div></section>;
 }
