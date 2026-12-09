@@ -1,4 +1,5 @@
 import { RangeBreakPage } from "./RangeBreakPage";
+import { DailyCandlePage } from "./DailyCandlePage";
 import { SilverReportPage } from "./SilverReportPage";
 import { GoldReportPage } from "./GoldReportPage";
 import { BehDarkPage } from "./BehDarkPage";
@@ -12,7 +13,7 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "daily-candle" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
 type NavItem = { id: Page; label: string; short: string };
 
@@ -28,6 +29,7 @@ const MENU: NavItem[] = [
   { id: "silver", label: "ربات نقره آلپاری", short: "Ag" },
   { id: "gold", label: "ربات طلای آلپاری", short: "Au" },
   { id: "rangebreak", label: "RangeBreak A/B", short: "RB" },
+  { id: "daily-candle", label: "استراتژی کندل روزانه", short: "DC" },
   { id: "bitunix", label: "حساب Bitunix", short: "💼" },
   { id: "chatgpt", label: "ChatGPT", short: "🤖" },
   { id: "telegram", label: "تلگرام", short: "✈️" },
@@ -168,6 +170,7 @@ export default function App() {
         {page === "silver" && <SilverReportPage />}
         {page === "gold" && <GoldReportPage />}
         {page === "rangebreak" && <RangeBreakPage />}
+        {page === "daily-candle" && <DailyCandlePage menu={MENU} />}
         {page === "behdark" && <BehDarkPage />}
         {page === "bitunix" && <BitunixAccountPage />}
         {page === "outlook" && <DailyOutlookPage />}
