@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type MouseEventParams, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
+import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
 import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
@@ -159,7 +159,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
       const overlay=makeOverlay(chart,series,()=>overlayState.current);overlayRef.current=overlay;series.attachPrimitive(overlay.primitive);
-      const pick=(p:Pick<MouseEventParams<Time>,"point"|"time">):Point|null=>{
+      const pick=(p:{point?:{x:number;y:number};time?:Time}):Point|null=>{
         if(!p.point||typeof p.time!=="number")return null;
         const bar=latest.current.candles?.find(b=>b[0]===Number(p.time)*1000);
         const price=series.coordinateToPrice(p.point.y);
