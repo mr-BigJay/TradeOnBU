@@ -131,6 +131,24 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const host=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),seriesRef=useRef<ISeriesApi<"Candlestick">|null>(null);
   const overlayRef=useRef<ReturnType<typeof makeOverlay>|null>(null),prices=useRef<IPriceLine[]>([]);
   const latest=useRef(report),previousBars=useRef<Bar[]>([]);
+  // Keep the requested range across asynchronous backfill and resize. Manual
+  // navigation opts out of this policy until another range button is selected.
+  const requestedRange=useRef<number|"all"|"manual">("all");
+  const [visibleCount,setVisibleCount]=useState(0);
+  const updateVisibleCount=()=>{
+    const scale=chartRef.current?.timeScale(),n=previousBars.current.length;
+    const r=scale?.getVisibleLogicalRange();
+    const count=r&&n?Math.max(0,Math.min(n-1,Math.floor(r.to))-Math.max(0,Math.ceil(r.from))+1):0;
+    setVisibleCount(count);
+  };
+  const applyRequestedRange=()=>{
+    const scale=chartRef.current?.timeScale(),n=previousBars.current.length,requested=requestedRange.current;
+    if(!scale||!n||requested==="manual")return;
+    const count=requested==="all"?n:Math.min(n,requested);
+    scale.setVisibleLogicalRange({from:n-count-.5,to:n+4});
+    updateVisibleCount();
+  };
+  const selectRange=(range:number|"all")=>{requestedRange.current=range;applyRequestedRange();};
   const [mode,setMode]=useState<Mode>("cursor"),[snap,setSnap]=useState(true),[height,setHeight]=useState(440);
   const [drawings,setDrawings]=useState<Drawing[]>(()=>loadDrawings(symbol));
   const [start,setStart]=useState<Point|null>(null),[end,setEnd]=useState<Point|null>(null),[hover,setHover]=useState<Point|null>(null);
@@ -153,11 +171,12 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
         grid:{vertLines:{color:"#242936"},horzLines:{color:"#242936"}},
         crosshair:{mode:CrosshairMode.Normal},
         rightPriceScale:{borderColor:"#303846",scaleMargins:{top:.08,bottom:.08}},
-        timeScale:{borderColor:"#303846",timeVisible:true,secondsVisible:false,rightOffset:5},
+        timeScale:{borderColor:"#303846",timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.05,lockVisibleTimeRangeOnResize:true},
         localization:{locale:"en-US",timeFormatter:(t:Time)=>typeof t==="number"?date(t*1000):String(t)},
         handleScroll:true,handleScale:true});
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
+      chart.timeScale().subscribeVisibleLogicalRangeChange(updateVisibleCount);
       const overlay=makeOverlay(chart,series,()=>overlayState.current);overlayRef.current=overlay;series.attachPrimitive(overlay.primitive);
       const pick=(p:{point?:{x:number;y:number};time?:Time}):Point|null=>{
         if(!p.point||typeof p.time!=="number")return null;
@@ -199,18 +218,26 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
         }
       };
       const cancel=()=>{down=null;};
+      const manualWheel=()=>{requestedRange.current="manual";};
+      const manualDrag=(e:PointerEvent)=>{
+        if(down&&down.id===e.pointerId&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)requestedRange.current="manual";
+      };
       el.addEventListener("pointerdown",onDown,true);
       el.addEventListener("pointerup",onUp,true);
       el.addEventListener("pointercancel",cancel,true);
+      el.addEventListener("wheel",manualWheel,{passive:true,capture:true});
+      el.addEventListener("pointermove",manualDrag,true);
       removePointerListeners=()=>{
         el.removeEventListener("pointerdown",onDown,true);
         el.removeEventListener("pointerup",onUp,true);
         el.removeEventListener("pointercancel",cancel,true);
+        el.removeEventListener("wheel",manualWheel,true);
+        el.removeEventListener("pointermove",manualDrag,true);
       };
-      obs=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight)chart?.resize(el.clientWidth,el.clientHeight);});
+      obs=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight){chart?.resize(el.clientWidth,el.clientHeight);applyRequestedRange();updateVisibleCount();}});
       obs.observe(el);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
-    return()=>{removePointerListeners?.();obs?.disconnect();chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;prices.current=[];previousBars.current=[];};
+    return()=>{removePointerListeners?.();obs?.disconnect();chart?.timeScale().unsubscribeVisibleLogicalRangeChange(updateVisibleCount);chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;prices.current=[];previousBars.current=[];};
   },[]);
   useEffect(()=>{
     const chart=chartRef.current,series=seriesRef.current;if(!chart||!series)return;
@@ -219,18 +246,22 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       const precision=Math.min(10,Math.max(2,...data.flatMap(b=>b.slice(1).map(p=>{const str=String(p);return str.includes("e-")?Number(str.split("e-")[1])+(str.split("e-")[0].split(".")[1]?.length??0):(str.split(".")[1]?.length??0);}))));
       series.applyOptions({priceFormat:{type:"price",precision,minMove:10**(-precision)}});
       series.setData(data.map(([t,open,high,low,close])=>({time:utc(t),open,high,low,close})));
-      if(!old.length&&data.length)chart.timeScale().fitContent();
+      previousBars.current=data;
+      if(requestedRange.current!=="manual")applyRequestedRange();
       else if(range&&old.length&&data.length){
-        const prepend=data.findIndex(b=>b[0]===old[0][0]);
-        const removed=old.findIndex(b=>b[0]===data[0][0]);
-        const shift=prepend>=0?prepend:removed>=0?-removed:null;
-        if(prepend>0&&range.from<=.5&&range.to>=old.length-1)chart.timeScale().fitContent();
-        else if(shift!==null){
-          const follow=range.to>=old.length-1,delta=follow?data.length-old.length:shift;
+        // Translate indices by matching timestamps, rather than assuming
+        // changes in array length are all newer candles.
+        const newFirst=data.findIndex(b=>b[0]===old[0][0]);
+        const oldFirst=old.findIndex(b=>b[0]===data[0][0]);
+        const shift=newFirst>=0?newFirst:oldFirst>=0?-oldFirst:null;
+        if(shift!==null){
+          const oldLastInNew=data.findIndex(b=>b[0]===old[old.length-1][0]);
+          const follow=range.to>=old.length-1;
+          const delta=follow&&oldLastInNew>=0?data.length-old.length:shift;
           chart.timeScale().setVisibleLogicalRange({from:range.from+delta,to:range.to+delta});
         }
       }
-      previousBars.current=data;
+      updateVisibleCount();
       prices.current.forEach(p=>series.removePriceLine(p));prices.current=[];
       const p=report.position;
       const levels=p?[[p.entry,"ENTRY","#60a5fa"],[p.stop,"SL","#ef5350"],[p.target,"TP","#26a69a"]] as const:[];
@@ -243,11 +274,12 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   },[report]);
   useEffect(()=>{overlayRef.current?.refresh();},[drawings,start,end,hover,mode,showBroken,showZones]);
   const choose=(m:Mode)=>{inputRef.current={...inputRef.current,mode:m,start:null,end:null};setMode(m);setStart(null);setEnd(null);setHover(null);};
-  const reset=()=>{chartRef.current?.timeScale().fitContent();chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
+  const reset=()=>{selectRange("all");chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
   const current=ohlc??bars[bars.length-1];
   return <div className="tl-pro">
     {error&&<p className="tl-pro-error" role="alert">خطای چارت حرفه‌ای: {error} — از چارت کلاسیک استفاده کنید.</p>}
     <div className="tl-pro-top"><strong dir="ltr">{symbol} · 1H</strong>
+      <span className="tl-pro-history-count" data-loaded-bars={bars.length} data-visible-bars={visibleCount}>نمایش {visibleCount} از {bars.length} کندل</span>
       <span className="tl-pro-ohlc" dir="ltr">{current&&["O","H","L","C"].map((k,i)=><span key={k}>{k} {fmt(current[i+1])} </span>)}</span>
       <label>ارتفاع <input type="range" min="280" max="800" step="20" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label>
     </div>
@@ -263,7 +295,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       <div className="tl-pro-chart" ref={host} style={{height,cursor:mode==="cursor"?"default":"crosshair"}}/>
     </div>
     <div className="tl-pro-bottom">
-      <div>{[24,72,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>chartRef.current?.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-n),to:bars.length+4})}>{["1D","3D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={reset}>All</button></div>
+      <div>{[24,72,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>selectRange(n)}>{["1D","3D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={reset}>All</button></div>
       <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
