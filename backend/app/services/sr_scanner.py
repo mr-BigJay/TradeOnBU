@@ -125,7 +125,7 @@ def scan(client):
         save(report)
         logger.info("S/R progress %d/%d frames; %s",completed,total,s)
     report.update(checked=int(time.time()),progress=dict(done=total,total=total,scanning=False))
-    save(report),ranked_at=now//1000,markets=markets,results=results,ranking="24h quote turnover; mixed 50 with up to 10 known equities reserved"))
+    save(report)
 
 def run():
     with httpx.Client(timeout=12) as client:
