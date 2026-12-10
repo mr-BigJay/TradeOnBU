@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type CSSProperties } from "react";
 import { apiFetch } from "./api";
 import "./trendline.css";
 
@@ -127,7 +127,7 @@ function CandleChart({report}:{report:Report}){
       {[0,.5,1].map(f=><text key={f} x={left+(right-left)*f} y={height-10} textAnchor={f===0?"start":f===1?"end":"middle"}>{new Date(first+(last-first)*f).toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran",day:"numeric",month:"short"})}</text>)}
     </svg>}
     {result&&startPoint&&finish&&<div className="tl-measure-result" role="status">
-      <span>قیمت A <b dir="ltr">{num(startPoint.price)}</b></span><span>قیمت B <b dir="ltr">{num(finish.price)}</b></span>
+      <span>قیمت A <b dir="ltr">{num(startPoint.price)}</b><small>{stamp(startPoint.time)}</small></span><span>قیمت B <b dir="ltr">{num(finish.price)}</b><small>{stamp(finish.time)}</small></span>
       <span>اختلاف قیمت <b dir="ltr">{signed(result.delta)} USDT</b></span><span>درصد <b dir="ltr">{signed(result.pct)}%</b></span>
       <span>فاصله کندلی <b>{result.bars}</b></span><span>زمان سپری‌شده <b>{num(result.hours)} ساعت</b></span>
       <small>فاصله کندلی = اختلاف اندیس دو کندل (A تا B مجاور = ۱)، زمان = اختلاف واقعی ساعت‌ها.</small>
@@ -136,7 +136,7 @@ function CandleChart({report}:{report:Report}){
 }
 export function TrendlinePage(){
   const [symbol,select]=useState("BTCUSDT"),[data,setData]=useState<Report>(),[loaded,setLoaded]=useState(""),[failed,setFailed]=useState(false);
-  const [wide,setWide]=useState(false);
+  const [wide,setWide]=useState(false),[chartShare,setChartShare]=useState(45);
   const [kind,setKind]=useState<keyof typeof kinds>("all"),[query,setQuery]=useState(""),[filter,setFilter]=useState("");
   useEffect(()=>{
     let live=true;
@@ -151,10 +151,10 @@ export function TrendlinePage(){
   const trades=r?.position?[r.position,...(r.closed||[])]:r?.closed||[];
   return <section className="tl" dir="rtl"><header className="tl-head"><div><small>BITUNIX  /  PAPER</small><h1>اسکنر ترندلاین</h1></div><div className="tl-status">{failed?"خطای دریافت گزارش":data?.checked?(Date.now()/1000-data.checked>180?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(data.checked*1000):"در انتظار گزارش"}</div></header>
   <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین درگیر",num(acc?.reserved),"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین هر ورود","25","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
-  <div className={"tl-grid"+(wide?" tl-chart-wide":"")}><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
+  <div className={"tl-grid"+(wide?" tl-chart-wide":"")} style={{"--tl-market-fr":(100-chartShare)+"fr","--tl-chart-fr":chartShare+"fr"} as CSSProperties}><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
   <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
   <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]} {direction(m.side)}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
-  <aside className="tl-panel tl-chart-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
+  <aside className="tl-panel tl-chart-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span><label className="tl-width-control">عرض چارت <input type="range" min="35" max="75" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
   {r?<><CandleChart key={symbol} report={r}/><div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
     {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
