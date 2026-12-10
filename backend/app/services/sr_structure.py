@@ -2,6 +2,47 @@
 from statistics import median
 from math import isfinite
 
+def merge_close_zones(zones, atr, price, bars):
+    """Merge same-role bands with a bounded union width and unique touches."""
+    index={b[0]:i for i,b in enumerate(bars)}
+    out=[]
+    for kind in ("support","resistance"):
+        side=sorted((z for z in zones if z["kind"]==kind),key=lambda z:z["low"])
+        merged=[]
+        for z in side:
+            if not merged:
+                merged.append(dict(z))
+                continue
+            a=merged[-1]
+            lo=min(a["low"],z["low"])
+            hi=max(a["high"],z["high"])
+            center=(lo+hi)/2
+            gap=z["low"]-a["high"]
+            # A bounded 1.5% grouping tolerance also captures the nearby
+            # BTC levels in the reported chart; never merge a wide chain.
+            threshold=max(min(.35*atr,.0025*price),.015*center)
+            if gap>threshold or hi-lo>.018*center:
+                if gap<=0:
+                    if (z["score"],-z["distance"])>(a["score"],-a["distance"]):
+                        merged[-1]=dict(z)
+                else:
+                    merged.append(dict(z))
+                continue
+            times=[]
+            for t in sorted(set(a["touch_times"])|set(z["touch_times"])):
+                if t not in index: continue
+                if not times or index[t]-index[times[-1]]>=8:
+                    times.append(t)
+            dist=0 if lo<=price<=hi else min(abs(price-lo),abs(price-hi))/price*100
+            merged[-1]=dict(a,low=lo,high=hi,center=center,
+                score=max(a["score"],z["score"]),touches=len(times),
+                touch_times=times,first=min(a["first"],z["first"]),
+                last=max(a["last"],z["last"]),flip=a["flip"] or z["flip"],
+                reaction=max(a["reaction"],z["reaction"]),distance=round(dist,3))
+        out.extend(sorted(merged,key=lambda z:z["distance"])[:3])
+    return out
+
+
 def detect(bars):
     if len(bars) < 90:
         raise ValueError("Insufficient closed candles")
@@ -78,4 +119,4 @@ def detect(bars):
             side.append(z)
             if len(side)==3: break
         chosen.extend(sorted(side,key=lambda z:z["distance"]))
-    return chosen
+    return merge_close_zones(chosen,atr,price,bars)
