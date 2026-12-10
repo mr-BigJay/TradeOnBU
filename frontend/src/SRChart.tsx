@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
+import { zoneOrigin, zoneSpan } from "./srZoneGeometry";
+
 export type Bar=[number,number,number,number,number];
 export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[]};
 export const zoneColor=(z:Zone)=>z.kind==="support"?"#2dd4bf":"#f0788f";
@@ -23,20 +25,27 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
         if(last==null)return;
         const range=scale.getVisibleLogicalRange();
         const spacing=range?size.width/Math.max(1,range.to-range.from):8;
-        const start=Math.max(0,last+Math.max(12,spacing*.7)),end=size.width-5;
-        if(end-start<8)return;
+        const end=size.width-5;
         ctx.save();
-        const labels:{y:number;text:string;color:string}[]=[];
+        const labels:{y:number;text:string;color:string;start:number}[]=[];
         for(const z of zones){
+          const origin=zoneOrigin(bars,z);
+          if(origin==null)continue;
+          const span=zoneSpan(scale.timeToCoordinate(utc(origin)),last,size.width,spacing);
+          if(!span)continue;
+          const {start,future}=span;
           const high=series.priceToCoordinate(z.high),low=series.priceToCoordinate(z.low);
           if(high==null||low==null)continue;
           const top=Math.max(0,Math.min(high,low)),bottom=Math.min(size.height,Math.max(high,low));
           if(bottom<top)continue;
           const col=zoneColor(z),height=Math.max(1,bottom-top);
-          ctx.fillStyle=col+"38";ctx.fillRect(start,top,end-start,height);
-          ctx.strokeStyle=col+"a0";ctx.lineWidth=.8;
-          ctx.strokeRect(start+.5,top+.5,Math.max(1,end-start-1),Math.max(1,height-1));
-          labels.push({y:(top+bottom)/2,text:(z.kind==="support"?"S":"R")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
+          // One continuous price band: subtle behind history, stronger
+          // beyond the last bar. No full-width center lines or touch dots.
+          ctx.fillStyle=col+"15";ctx.fillRect(start,top,future-start,height);
+          ctx.fillStyle=col+"38";ctx.fillRect(future,top,end-future,height);
+          ctx.strokeStyle=col+"78";ctx.lineWidth=.8;
+          ctx.strokeRect(start+.5,top+.5,Math.max(0,end-start-1),Math.max(0,height-1));
+          if(end-future>=48)labels.push({y:(top+bottom)/2,start:future,text:(z.kind==="support"?"S":"R")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
         }
         // Labels are kept entirely within the forward area and separated
         // vertically; the colored bands themselves retain their true scale.
@@ -46,7 +55,7 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
         for(const label of labels){
           const y=Math.max(10,label.y,lastLabel+17);
           if(y>size.height-9)continue;
-          const maxWidth=end-start-8;
+          const maxWidth=end-label.start-8;
           if(maxWidth<40)continue;
           const w=Math.min(maxWidth,ctx.measureText(label.text).width+10);
           ctx.fillStyle="#131722ed";ctx.fillRect(end-w-3,y-8,w,16);
@@ -57,7 +66,7 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
       });
     }
   };
-  const views=[{renderer:()=>renderer,zOrder:()=>"top" as const}];
+  const views=[{renderer:()=>renderer,zOrder:()=>"bottom" as const}];
   const primitive:ISeriesPrimitive<Time>={paneViews:()=>views,attached:p=>{redraw=p.requestUpdate;},detached:()=>{redraw=()=>{};}};
   return {primitive,refresh:()=>redraw()};
 }
