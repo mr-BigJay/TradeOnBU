@@ -26,3 +26,13 @@ export function displayedBreakouts(report:ChartReport):Breakout[]{
   const list=(report.chart_breakouts??[]).filter(e=>e.time>=last-48*3600000&&e.time<=last&&validLine(e.zone.line));
   return list;
 }
+
+
+export const CHART_HISTORY_BARS=2160;
+export function mergeChartCandles(recent:Bar[],older:Bar[]):Bar[]{
+  if(!recent.length)return [];
+  const last=recent[recent.length-1][0],cutoff=last-(CHART_HISTORY_BARS-1)*3600000;
+  const rows=new Map<number,Bar>();
+  for(const b of [...older,...recent])if(b[0]>=cutoff&&b[0]<=last)rows.set(b[0],b);
+  return [...rows.values()].sort((a,b)=>a[0]-b[0]).slice(-CHART_HISTORY_BARS);
+}

@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { type Bar, type Zone, type Breakout, lineSamples, measurement, snapPrice, displayedBreakouts, project } from "./trendlineChartModel";
+import { type Bar, type Zone, type Breakout, lineSamples, mergeChartCandles, CHART_HISTORY_BARS, measurement, snapPrice, displayedBreakouts, project } from "./trendlineChartModel";
 const H=3600000;
 const bars:Bar[]=[[0,100,103,98,102],[H,102,105,100,104],[4*H,104,108,103,107],[5*H,107,110,106,109]];
 describe("read-only trendline chart geometry",()=>{
@@ -21,5 +21,23 @@ describe("read-only trendline chart geometry",()=>{
     expect(displayedBreakouts({candles:bars,chart_breakouts:[event]})).toEqual([event]);
     expect(displayedBreakouts({candles:[[60*H,1,1,1,1]],chart_breakouts:[event]})).toEqual([]);
     expect(displayedBreakouts({candles:bars})).toEqual([]);
+  });
+});
+
+
+describe("90-day display history",()=>{
+  it("caps to 2160 hours, deduplicates and preserves recent worker prices",()=>{
+    const full:Bar[]=Array.from({length:2500},(_,i)=>[i*H,100,103,98,102]);
+    const recent:Bar[]=full.slice(-720).map(b=>[b[0],110,113,108,112]);
+    const merged=mergeChartCandles(recent,[...full].reverse());
+    expect(CHART_HISTORY_BARS).toBe(2160);
+    expect(merged).toHaveLength(2160);
+    expect(merged[0][0]).toBe(340*H);
+    expect(merged.slice(-720)).toEqual(recent);
+    expect(mergeChartCandles([],full)).toEqual([]);
+  });
+  it("does not fabricate candles across missing equity sessions",()=>{
+    const current:Bar[]=[[3000*H,100,103,98,102]];
+    expect(mergeChartCandles(current,[[500*H,100,103,98,102],[1000*H,100,103,98,102]])).toHaveLength(2);
   });
 });

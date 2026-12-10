@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type MouseEventParams, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
-import { type Bar, type Point, type Pair, type ChartReport, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
+import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
+import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
 type Drawing = {mode:"trend"|"horizontal"|"vertical";a:Point;b:Point};
@@ -159,7 +159,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
       const overlay=makeOverlay(chart,series,()=>overlayState.current);overlayRef.current=overlay;series.attachPrimitive(overlay.primitive);
-      const pick=(p:Pick<MouseEventParams<Time>,"point"|"time">):Point|null=>{
+      const pick=(p:{point?:{x:number;y:number};time?:Time}):Point|null=>{
         if(!p.point||typeof p.time!=="number")return null;
         const bar=latest.current.candles?.find(b=>b[0]===Number(p.time)*1000);
         const price=series.coordinateToPrice(p.point.y);
@@ -221,9 +221,12 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       series.setData(data.map(([t,open,high,low,close])=>({time:utc(t),open,high,low,close})));
       if(!old.length&&data.length)chart.timeScale().fitContent();
       else if(range&&old.length&&data.length){
-        const shift=old.findIndex(b=>b[0]===data[0][0]);
-        if(shift>=0){
-          const follow=range.to>=old.length-1,delta=follow?data.length-old.length:-shift;
+        const prepend=data.findIndex(b=>b[0]===old[0][0]);
+        const removed=old.findIndex(b=>b[0]===data[0][0]);
+        const shift=prepend>=0?prepend:removed>=0?-removed:null;
+        if(prepend>0&&range.from<=.5&&range.to>=old.length-1)chart.timeScale().fitContent();
+        else if(shift!==null){
+          const follow=range.to>=old.length-1,delta=follow?data.length-old.length:shift;
           chart.timeScale().setVisibleLogicalRange({from:range.from+delta,to:range.to+delta});
         }
       }
@@ -260,7 +263,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       <div className="tl-pro-chart" ref={host} style={{height,cursor:mode==="cursor"?"default":"crosshair"}}/>
     </div>
     <div className="tl-pro-bottom">
-      <div>{[24,72,168,336,720].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>chartRef.current?.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-n),to:bars.length+4})}>{["1D","3D","7D","14D","30D"][i]}</button>)}<button type="button" onClick={reset}>All</button></div>
+      <div>{[24,72,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>chartRef.current?.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-n),to:bars.length+4})}>{["1D","3D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={reset}>All</button></div>
       <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
