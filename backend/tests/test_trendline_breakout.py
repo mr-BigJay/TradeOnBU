@@ -69,6 +69,7 @@ def test_breakout_requires_two_closed_candles_and_keeps_original_entry(monkeypat
     two = Candle(18.5,19,18,18.7,33*HOUR)
     advance(state,history,two)
     assert state["setup"]["zone"] == zone
+    assert state["chart_breakouts"] == [dict(time=two.time_ms, first_close=one.time_ms, side="LONG", zone=zone)]
     history.append(two)
     for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
                                          (21,16,20),(22,18,21)],34):
@@ -206,6 +207,7 @@ def test_short_breakdown_mirrors_long_and_requires_two_closed_candles(monkeypatc
     two = mirror(18.5,19,18,18.7,33)
     advance(state,history,two)
     assert state["setup"]["side"] == "SHORT"
+    assert state["chart_breakouts"] == [dict(time=two.time_ms, first_close=one.time_ms, side="SHORT", zone=zone)]
     history.append(two)
     for i,(high,low,close) in enumerate([(21,17,20),(20,16,18),(19,15,17),
                                          (21,16,20),(22,18,21)],34):
@@ -338,3 +340,17 @@ def test_normalized_angle_range_15_to_50_both_directions():
             if accepted:
                 assert abs(abs(zone["angle"])-angle) <= .01
                 assert zone["confirmed"]
+
+
+def test_chart_history_is_display_only_and_expires(monkeypatch):
+    from app.services import trendline_breakout as worker
+    from app.services.trendline_structure import DISPLAY_BARS
+    assert DISPLAY_BARS == LOOKBACK == 720
+    monkeypatch.setattr(worker,"best_zones",lambda bars:{"HIGH":None,"LOW":None})
+    old = dict(time=HOUR, first_close=0, side="LONG", zone={})
+    state = dict(position=None,closed=[],lines={},zones={"HIGH":None,"LOW":None},
+                 chart_breakouts=[old])
+    advance(state,[],Candle(100,101,99,100,50*HOUR))
+    assert state["chart_breakouts"] == []
+    assert state["position"] is None and state["closed"] == []
+    assert state.get("setup") is None
