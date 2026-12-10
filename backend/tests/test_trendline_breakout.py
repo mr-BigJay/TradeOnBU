@@ -274,3 +274,34 @@ def test_market_row_reports_short_trigger():
     row = market_row("BTC",dict(prices=[[0,100]],setup=dict(side="SHORT",trough=99)),
                      "crypto",None)
     assert row["stage"] == "armed" and row["side"] == "SHORT"
+
+
+def test_spacing_score_never_penalizes_long_valid_spans():
+    from app.services.trendline_structure import spacing_score
+    assert spacing_score(45) == 18
+    assert spacing_score(50) == 20
+    assert all(spacing_score(n) == 20 for n in (55, 120, 121, 165, 240, 500, 719))
+    assert all(spacing_score(n) <= spacing_score(n+1) for n in range(45,719))
+
+
+def test_long_collinear_structure_preserves_earliest_valid_anchor():
+    # Synthetic PAXG-like geometry: first two touches 55 bars apart;
+    # all three belong to the same well-respected structural line.
+    anchors = (20, 75, 185)
+    for kind in ("LOW", "HIGH"):
+        bars = []
+        for i in range(215):
+            level = 100 + (.06*i if kind == "LOW" else -.06*i)
+            offset = min(3.0, min(abs(i-j) for j in anchors)*.35)
+            if kind == "LOW":
+                low = level+offset
+                bars.append(Candle(low+.5,low+1,low,low+.5,i*HOUR))
+            else:
+                high = level-offset
+                bars.append(Candle(high-.5,high,high-1,high-.5,i*HOUR))
+        zone = best_zones(bars)[kind]
+        assert zone and zone["confirmed"]
+        assert zone["line"][0][0] == anchors[0]*HOUR
+        assert zone["line"][1][0] == anchors[-1]*HOUR
+        assert zone["span"] == 165
+        assert len(zone["clusters"]) == 3
