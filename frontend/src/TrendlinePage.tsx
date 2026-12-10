@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { apiFetch } from "./api";
 import "./trendline.css";
 
@@ -20,36 +20,123 @@ function Spark({values}:{values:number[]}) {
   const pts=values.map((p,i)=>[i*76/(values.length-1),22-(span?(p-min)/span:0.5)*18].join(",")).join(" ");
   return <svg viewBox="0 0 78 26" width="72" aria-label="روند کلوزهای اخیر"><polyline points={pts} fill="none" stroke={values[values.length-1]>=values[0]?"#45ddba":"#fa8294"} strokeWidth="1.7"/></svg>;
 }
+type MeasurePoint = {time:number;price:number};
 function CandleChart({report}:{report:Report}){
-  const bars=report.candles;
-  if(!bars?.length)return <p className="tl-empty">در انتظار اولین مجموعهٔ کندل‌های یک‌ساعته</p>;
-  const first=bars[0][0],last=bars[bars.length-1][0],line=report.position?.line||report.setup?.line;
-  const zones=[report.zones?.HIGH,report.zones?.LOW].filter((z):z is Zone=>!!z);
+  const bars=report.candles??[];
+  const host=useRef<HTMLDivElement>(null), svg=useRef<SVGSVGElement>(null);
+  const clipId=useId();
+  const [width,setWidth]=useState(560),[height,setHeight]=useState(340);
+  const [count,setCount]=useState(336),[back,setBack]=useState(0);
+  const [measuring,setMeasuring]=useState(false),[snap,setSnap]=useState(true);
+  const [startPoint,setStartPoint]=useState<MeasurePoint|null>(null),[endPoint,setEndPoint]=useState<MeasurePoint|null>(null),[hover,setHover]=useState<MeasurePoint|null>(null);
+  useEffect(()=>{
+    const el=host.current;if(!el)return;
+    const obs=new ResizeObserver(([entry])=>setWidth(Math.max(220,Math.floor(entry.contentRect.width))));
+    obs.observe(el);return ()=>obs.disconnect();
+  },[]);
+  const n=bars.length,shown=Math.min(n,Math.max(1,count)),maxBack=Math.max(0,n-shown),offset=Math.min(back,maxBack);
+  const base=n-shown-offset,visible=bars.slice(base,base+shown);
+  const zoom=(factor:number)=>{setCount(Math.min(n,Math.max(Math.min(20,n),Math.round(shown*factor))));};
+  const reset=()=>{setCount(n||336);setBack(0);setHeight(340);setStartPoint(null);setEndPoint(null);setHover(null);setMeasuring(false);};
+  const clear=()=>{setStartPoint(null);setEndPoint(null);setHover(null);};
+  const first=visible[0]?.[0]??0,last=visible[visible.length-1]?.[0]??0;
+  const line=report.position?.line||report.setup?.line;
+  const zones=[report.zones?.HIGH,report.zones?.LOW].filter((z):z is Zone=>!!z&&z.line.length===2&&z.line[0][0]<z.line[1][0]&&z.line[0][0]<=last);
   const levels=report.position ? [[report.position.entry,"ورود","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] as const : [];
-  const value=(t:number,l:Pair[]=line!)=>l[0][1]+(l[1][1]-l[0][1])*(t-l[0][0])/(l[1][0]-l[0][0]);
-  const start=line?.length===2?Math.max(first,line[0][0]):first;
-  const values=[...bars.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),...(line?.length===2?[value(start),value(last)]:[]),...zones.flatMap(z=>[value(Math.max(first,z.line[0][0]),z.line)+z.half_width,value(Math.max(first,z.line[0][0]),z.line)-z.half_width,value(last,z.line)+z.half_width,value(last,z.line)-z.half_width])];
-  const low=Math.min(...values),high=Math.max(...values),range=high-low||1;
-  const x=(t:number)=>7+480*(t-first)/(last-first||1), y=(p:number)=>225-203*(p-low)/range;
-  return <svg viewBox="0 0 572 258" role="img" aria-label="کندل‌های یک‌ساعته و سطوح ثبت‌شدهٔ ربات" className="tl-chart" direction="ltr">
-    {[0,1,2,3,4].map(i=>{const p=low+i*range/4;return <g key={i}><line x1="0" x2="492" y1={y(p)} y2={y(p)} stroke="#233246"/><text x="498" y={y(p)+4}>{num(p)}</text></g>;})}
-    {bars.map(([t,o,h,l,c])=>{const col=c>=o?"#44daba":"#f0788f";return <g key={t} stroke={col}><line x1={x(t)} x2={x(t)} y1={y(h)} y2={y(l)}/><line x1={x(t)} x2={x(t)} y1={y(o)} y2={y(c)+0.4} strokeWidth={Math.min(3,350/bars.length)}/></g>;})}
-    {zones.map(z=>{
-      const s=Math.max(first,z.line[0][0]), a=value(s,z.line), b=value(last,z.line), w=z.half_width;
-      const col=z.kind==="HIGH"?"#a5a1ff":"#45ddba";
-      return <g key={z.kind} stroke={col}>
-        <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" strokeWidth=".8"/>
-        <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray="4 3" strokeWidth="1.2"/>
-        {z.clusters.filter(c=>c.last>=first&&c.last<=last).map(c=><circle key={c.first} cx={x(c.last)} cy={y(value(c.last,z.line))} r="3" fill={col} stroke="#101a28"/>)}
-      </g>;
-    })}
-    {line?.length===2 && <line x1={x(start)} x2={x(last)} y1={y(value(start))} y2={y(value(last))} stroke="#f7bb60" strokeDasharray="3 4" strokeWidth="1.2"/>}
-    {levels.map(([p,label,col])=><g key={label}><line x1={x(Math.max(first,Math.min(last,report.position!.opened)))} x2="492" y1={y(p)} y2={y(p)} stroke={col} strokeDasharray="4 3"/><text x="467" y={y(p)-4} style={{fill:col}}>{label}</text></g>)}
-    {[0,0.5,1].map(f=><text key={f} x={7+435*f} y="249">{new Date(first+(last-first)*f).toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran",day:"numeric",month:"short"})}</text>)}
-  </svg>;
+  const value=(t:number,l:Pair[])=>l[0][1]+(l[1][1]-l[0][1])*(t-l[0][0])/(l[1][0]-l[0][0]);
+  const hasLine=!!line&&line.length===2&&line[0][0]<line[1][0]&&line[0][0]<=last;
+  const lineStart=hasLine?Math.max(first,line![0][0]):first;
+  const values=[...visible.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),
+    ...(hasLine?[value(lineStart,line!),value(last,line!)]:[]),
+    ...zones.flatMap(z=>[value(Math.max(first,z.line[0][0]),z.line)+z.half_width,value(Math.max(first,z.line[0][0]),z.line)-z.half_width,value(last,z.line)+z.half_width,value(last,z.line)-z.half_width])];
+  const lo=values.length?Math.min(...values):0,hi=values.length?Math.max(...values):1;
+  const pad=(hi-lo||Math.max(Math.abs(hi)*.01,.000001))*.05,low=lo-pad,high=hi+pad,range=high-low;
+  const left=10,right=Math.max(80,width-90),top=16,bottom=height-32;
+  // Calendar gaps retain their actual width; candle counts are index based.
+  const x=(t:number)=>left+(right-left)*(last===first?.5:(t-first)/(last-first));
+  const y=(p:number)=>bottom-(bottom-top)*(p-low)/range;
+  const toPoint=(e:PointerEvent<SVGSVGElement>):MeasurePoint|null=>{
+    if(!svg.current||!visible.length)return null;
+    const rect=svg.current.getBoundingClientRect();
+    const px=(e.clientX-rect.left)*width/rect.width,py=(e.clientY-rect.top)*height/rect.height;
+    if(px<left-3||px>right+3||py<top||py>bottom)return null;
+    const t=first+(last-first)*(px-left)/(right-left);
+    const bar=visible.reduce((best,b)=>Math.abs(b[0]-t)<Math.abs(best[0]-t)?b:best,visible[0]);
+    const raw=low+(bottom-py)*range/(bottom-top);
+    const prices=bar.slice(1);
+    const price=snap?prices.reduce((best,p)=>Math.abs(p-raw)<Math.abs(best-raw)?p:best,prices[0]):raw;
+    return {time:bar[0],price};
+  };
+  const measureClick=(e:PointerEvent<SVGSVGElement>)=>{
+    if(!measuring||e.button!==0)return;
+    const p=toPoint(e);if(!p)return;
+    if(!startPoint||endPoint){setStartPoint(p);setEndPoint(null);setHover(p);}
+    else {setEndPoint(p);setHover(null);}
+  };
+  const finish=endPoint??hover;
+  const ai=startPoint?bars.findIndex(b=>b[0]===startPoint.time):-1;
+  const bi=finish?bars.findIndex(b=>b[0]===finish.time):-1;
+  const result=startPoint&&finish&&ai>=0&&bi>=0?{
+    delta:finish.price-startPoint.price,pct:startPoint.price?(finish.price/startPoint.price-1)*100:0,
+    bars:Math.abs(bi-ai),hours:Math.abs(finish.time-startPoint.time)/3600000
+  }:null;
+  const signed=(v:number)=> (v>0?"+":"")+num(v);
+  const inside=(p:MeasurePoint)=>p.time>=first&&p.time<=last;
+  const candleWidth=Math.max(1,Math.min(8,(right-left)/Math.max(1,shown)*.65));
+  return <div className="tl-chart-workspace" ref={host}>
+    <div className="tl-chart-tools">
+      <button type="button" className="tl-measure-button" aria-pressed={measuring} title="اندازه‌گیری فاصله، درصد و کندل‌ها" onClick={()=>{setMeasuring(!measuring);setHover(null);}}>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m3 16 13-13 5 5L8 21zM8 11l3 3m1-7 3 3m-7 5 2 2"/></svg> اندازه‌گیری
+      </button>
+      <button type="button" aria-pressed={snap} title="اتصال به نزدیک‌ترین قیمت واقعی کندل" onClick={()=>setSnap(!snap)}>چسبش OHLC</button>
+      <button type="button" onClick={()=>zoom(.67)} disabled={shown<=Math.min(20,n)} title="بزرگ‌نمایی">＋</button>
+      <button type="button" onClick={()=>zoom(1.5)} disabled={shown>=n} title="کوچک‌نمایی">−</button>
+      <button type="button" onClick={clear}>پاک کردن</button>
+      <button type="button" onClick={reset}>بازنشانی</button>
+    </div>
+    <div className="tl-chart-settings">
+      <label>ارتفاع <input type="range" min="240" max="760" step="20" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label>
+      <label>تعداد کندل <input type="range" min={Math.min(20,n||20)} max={Math.max(20,n)} value={shown||20} onChange={e=>setCount(Number(e.target.value))}/><b dir="ltr">{shown}/{n}</b></label>
+      <label>حرکت در تاریخچه <input dir="rtl" type="range" min="0" max={maxBack||1} value={offset} disabled={!maxBack} onChange={e=>setBack(Number(e.target.value))}/></label>
+    </div>
+    {measuring&&<p className="tl-measure-hint">{startPoint&&!endPoint?"نقطه دوم را انتخاب کنید.":"نقطه اول را انتخاب کنید؛ سپس روی نقطه دوم کلیک کنید."}</p>}
+    {!n?<p className="tl-empty">در انتظار اولین مجموعهٔ کندل‌های یک‌ساعته</p>:
+    <svg ref={svg} viewBox={`0 0 ${width} ${height}`} style={{height,cursor:measuring?"crosshair":undefined}} role="img" aria-label="کندل‌های یک‌ساعته و ابزار اندازه‌گیری" className="tl-chart" direction="ltr"
+      onPointerDown={measureClick} onPointerMove={e=>{if(measuring&&startPoint&&!endPoint)setHover(toPoint(e));}} onPointerLeave={()=>setHover(null)}>
+      <defs><clipPath id={clipId}><rect x={left-4} y={top} width={right-left+8} height={bottom-top}/></clipPath></defs>
+      {[0,1,2,3,4,5].map(i=>{const p=low+i*range/5;return <g key={i}><line x1={left} x2={right} y1={y(p)} y2={y(p)} stroke="#233246"/><text x={right+8} y={y(p)+4}>{num(p)}</text></g>;})}
+      <g clipPath={`url(#${clipId})`}>
+      {visible.map(([t,o,h,l,c])=>{const col=c>=o?"#44daba":"#f0788f";return <g key={t} stroke={col}><line x1={x(t)} x2={x(t)} y1={y(h)} y2={y(l)}/><line x1={x(t)} x2={x(t)} y1={y(o)} y2={y(c)+0.4} strokeWidth={candleWidth}/></g>;})}
+      {zones.map(z=>{
+        const s=Math.max(first,z.line[0][0]),a=value(s,z.line),b=value(last,z.line),w=z.half_width,col=z.kind==="HIGH"?"#a5a1ff":"#45ddba";
+        return <g key={z.kind} stroke={col}>
+          <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" strokeWidth=".8"/>
+          <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray="4 3" strokeWidth="1.2"/>
+          {z.clusters.filter(c=>c.last>=first&&c.last<=last).map(c=><circle key={c.first} cx={x(c.last)} cy={y(value(c.last,z.line))} r="3" fill={col} stroke="#101a28"/>)}
+        </g>;
+      })}
+      {hasLine&&<line x1={x(lineStart)} x2={x(last)} y1={y(value(lineStart,line!))} y2={y(value(last,line!))} stroke="#f7bb60" strokeDasharray="3 4" strokeWidth="1.2"/>}
+      {levels.map(([p,label,col])=><g key={label}><line x1={x(Math.max(first,Math.min(last,report.position!.opened)))} x2={right} y1={y(p)} y2={y(p)} stroke={col} strokeDasharray="4 3"/><text x={right-25} y={y(p)-4} style={{fill:col}}>{label}</text></g>)}
+      {result&&startPoint&&finish&&inside(startPoint)&&inside(finish)&&<g stroke="#f3c76d">
+        <rect x={Math.min(x(startPoint.time),x(finish.time))} y={Math.min(y(startPoint.price),y(finish.price))} width={Math.abs(x(finish.time)-x(startPoint.time))} height={Math.abs(y(finish.price)-y(startPoint.price))} fill="#f3c76d" fillOpacity=".11" strokeDasharray="4 3"/>
+        <line x1={x(startPoint.time)} y1={y(startPoint.price)} x2={x(finish.time)} y2={y(finish.price)} strokeWidth="1.4"/>
+        <circle cx={x(finish.time)} cy={y(finish.price)} r="4" fill="#f3c76d"/>
+      </g>}
+      {startPoint&&inside(startPoint)&&<circle cx={x(startPoint.time)} cy={y(startPoint.price)} r="4" fill="#f3c76d" stroke="#101a28"/>}
+      </g>
+      {[0,.5,1].map(f=><text key={f} x={left+(right-left)*f} y={height-10} textAnchor={f===0?"start":f===1?"end":"middle"}>{new Date(first+(last-first)*f).toLocaleDateString("fa-IR",{timeZone:"Asia/Tehran",day:"numeric",month:"short"})}</text>)}
+    </svg>}
+    {result&&startPoint&&finish&&<div className="tl-measure-result" role="status">
+      <span>قیمت A <b dir="ltr">{num(startPoint.price)}</b></span><span>قیمت B <b dir="ltr">{num(finish.price)}</b></span>
+      <span>اختلاف قیمت <b dir="ltr">{signed(result.delta)} USDT</b></span><span>درصد <b dir="ltr">{signed(result.pct)}%</b></span>
+      <span>فاصله کندلی <b>{result.bars}</b></span><span>زمان سپری‌شده <b>{num(result.hours)} ساعت</b></span>
+      <small>فاصله کندلی = اختلاف اندیس دو کندل (A تا B مجاور = ۱)، زمان = اختلاف واقعی ساعت‌ها.</small>
+    </div>}
+  </div>;
 }
 export function TrendlinePage(){
   const [symbol,select]=useState("BTCUSDT"),[data,setData]=useState<Report>(),[loaded,setLoaded]=useState(""),[failed,setFailed]=useState(false);
+  const [wide,setWide]=useState(false);
   const [kind,setKind]=useState<keyof typeof kinds>("all"),[query,setQuery]=useState(""),[filter,setFilter]=useState("");
   useEffect(()=>{
     let live=true;
@@ -64,11 +151,11 @@ export function TrendlinePage(){
   const trades=r?.position?[r.position,...(r.closed||[])]:r?.closed||[];
   return <section className="tl" dir="rtl"><header className="tl-head"><div><small>BITUNIX  /  PAPER</small><h1>اسکنر ترندلاین</h1></div><div className="tl-status">{failed?"خطای دریافت گزارش":data?.checked?(Date.now()/1000-data.checked>180?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(data.checked*1000):"در انتظار گزارش"}</div></header>
   <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین درگیر",num(acc?.reserved),"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین هر ورود","25","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
-  <div className="tl-grid"><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
+  <div className={"tl-grid"+(wide?" tl-chart-wide":"")}><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
   <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
   <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]} {direction(m.side)}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
-  <aside className="tl-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
-  {r?<><CandleChart report={r}/><div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
+  <aside className="tl-panel tl-chart-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
+  {r?<><CandleChart key={symbol} report={r}/><div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
     {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
       <span dir="ltr">{z.score}/100 · {Math.abs(z.angle)}° · {z.span} bars · ±{num(z.half_width)} · {z.clusters.length} clusters</span>
