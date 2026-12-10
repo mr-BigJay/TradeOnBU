@@ -8,7 +8,7 @@ from math import atan, degrees
 
 HOUR = 3_600_000
 LOOKBACK = 720
-DISPLAY_BARS = 336
+DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
 CLUSTER_GAP = 15
 MIN_SCORE = 70
