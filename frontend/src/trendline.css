@@ -19,3 +19,21 @@ main.app-main.tl-main{max-width:1600px;margin-inline:auto;padding:clamp(10px,2vw
 .tl-levels{grid-template-columns:repeat(3,1fr);border-radius:0;border-inline:none}.tl-trades{padding:16px}.tl-trades p,.tl-empty{padding:18px 8px}.tl-trades h2{margin-bottom:10px}
 @media(max-width:900px){.tl-grid{grid-template-columns:1fr}.tl-scroll{max-height:310px}.tl-stats{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:550px){.tl-head{align-items:flex-start;flex-direction:column}.tl-stats>div,.tl-levels>div{padding:10px}.tl td,.tl th{padding:8px}.tl td:nth-child(3):has(svg),.tl table:has(.tl-ticker) th:nth-child(3){display:none}}
+
+/* Interactive chart controls are scoped to the trendline page. */
+.tl-grid.tl-chart-wide{grid-template-columns:minmax(0,1fr)}
+.tl-chart-wide>.tl-chart-panel{grid-row:1}
+.tl-chart-workspace{min-width:0;width:100%;user-select:none}
+.tl-chart-tools,.tl-chart-settings{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 12px;border-top:1px solid var(--edge);background:#101b2a}
+.tl-chart-tools button,.tl-expand{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--edge);border-radius:7px;background:#152235;color:#c6d3e2;padding:7px 9px;font:inherit;font-size:.76rem;cursor:pointer;white-space:nowrap}
+.tl-chart-tools button[aria-pressed=true],.tl-expand[aria-pressed=true]{color:var(--mint);background:#1b3d42;border-color:#37756e}
+.tl-chart-tools .tl-measure-button[aria-pressed=true]{color:#f3c76d;background:#3a3123;border-color:#8e713f}
+.tl-chart-tools button:disabled{opacity:.35;cursor:default}
+.tl-chart-settings label{display:flex;align-items:center;gap:6px;flex:1 1 155px;color:var(--muted);font-size:.75rem;min-width:0}
+.tl-chart-settings input[type=range]{width:100%;min-width:50px;max-width:180px;accent-color:var(--mint);cursor:pointer}
+.tl-chart-settings b{font-size:.72rem;white-space:nowrap}
+.tl-measure-hint{padding:7px 12px;color:#f3c76d;background:#28251e;font-size:.78rem}
+.tl-measure-result{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;padding:10px 12px;background:#24251e;border-top:1px solid #6b5938;color:#f3c76d;font-size:.8rem}
+.tl-measure-result span{display:grid;gap:4px}.tl-measure-result b{font-size:.95rem;color:#f8e4ba}.tl-measure-result small{grid-column:1/-1;color:var(--muted);font-size:.72rem}
+.tl-chart-workspace .tl-chart{width:100%;touch-action:pan-y}
+@media(max-width:550px){.tl-chart-panel>header{flex-wrap:wrap}.tl-chart-settings label{flex-basis:100%}.tl-chart-settings input[type=range]{max-width:none}}
