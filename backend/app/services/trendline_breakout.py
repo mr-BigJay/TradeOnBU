@@ -113,6 +113,13 @@ def advance(state, history, bar, allow_entry=True, scan=True):
                     side = "LONG" if kind == "HIGH" else "SHORT"
                     state["setup"] = dict(broken=bar.time_ms, line=zone["line"],
                                           zone=zone, side=side)
+                    # Observational journal only: record the actual confirmed probe.
+                    # Never read this history in execution or scoring decisions.
+                    event = dict(time=bar.time_ms, first_close=probe["first_close"],
+                                 side=side, zone=zone)
+                    history_events = state.get("chart_breakouts", [])
+                    state["chart_breakouts"] = [e for e in history_events
+                        if (e["time"], e["side"]) != (event["time"], side)] + [event]
             if not state.get("setup"):
                 candidates = []
                 for kind in ("HIGH", "LOW"):
@@ -131,6 +138,9 @@ def advance(state, history, bar, allow_entry=True, scan=True):
                     state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone, kind=kind)
         else:
             state.pop("breakout_probe", None)
+        if "chart_breakouts" in state:
+            state["chart_breakouts"] = [e for e in state["chart_breakouts"]
+                if e["time"] >= bar.time_ms - 48*HOUR][-48:]
         refresh_zones(state, history+[bar])
     state["cursor"] = bar.time_ms
 
