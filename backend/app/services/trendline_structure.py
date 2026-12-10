@@ -55,6 +55,11 @@ def outside(zone, bar, kind):
     return sign*(bar.close-projected(zone["line"], bar.time_ms)) > zone["half_width"]
 
 
+def spacing_score(span):
+    """Reward sufficient separation without penalizing older valid anchors."""
+    return 20*min(1.0,span/50)
+
+
 def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
@@ -114,7 +119,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
                         for i in range(c["last"]+1,end)),default=0.0)
         reactions.append(reaction)
     span = b-a
-    gap_score = 20*min(1.0,span/50) if span <= 120 else 20*max(.65,120/span)
+    gap_score = spacing_score(span)
     angle_score = 20*max(.5,1-max(0,25-angle,angle-35)/20)
     errors = [sum(c["errors"])/len(c["errors"]) for c in clusters]
     # Equal weight per cluster; raw repeated touches never inflate count.
