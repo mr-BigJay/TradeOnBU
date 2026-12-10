@@ -47,7 +47,7 @@ try {
   const full=Array.from({length:2160},(_,i)=>{const c=100+i*.01+Math.sin(i/9);return [T+i*H,c-.1,c+.5,c-.5,c]});
   let releaseBackfill;const gate=new Promise(resolve=>{releaseBackfill=resolve;});
   let requests=0;
-  await page.route("**/api/gui/trendline**",async route=>{
+  await page.route(/\/api\/gui\/trendline(?:\/history)?(?:\?|$)/,async route=>{
     const url=new URL(route.request().url());
     if(url.pathname.endsWith("/history")){
       requests++;await gate;
