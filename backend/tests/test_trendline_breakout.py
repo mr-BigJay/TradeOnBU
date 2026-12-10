@@ -354,3 +354,38 @@ def test_chart_history_is_display_only_and_expires(monkeypatch):
     assert state["chart_breakouts"] == []
     assert state["position"] is None and state["closed"] == []
     assert state.get("setup") is None
+
+
+def test_chart_backfill_is_read_only_bounded_and_independent(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from app.routes import trendline as route
+    from app.services.trendline_breakout import HISTORY_CAP
+    from app.services.trendline_structure import DISPLAY_BARS
+    assert LOOKBACK == DISPLAY_BARS == 720
+    assert HISTORY_CAP == 896
+    assert route.CHART_HISTORY_BARS == 2160
+    book = tmp_path / "paper.json"
+    original = json.dumps({"states":{"BTCUSDT":{"candles":[[i*HOUR,100,101,99,100]
+        for i in range(2281,3001)],"position":{"entry":100}}}})
+    book.write_text(original)
+    monkeypatch.setattr(route,"BOOK",book)
+    calls = []
+    class FakeMarket:
+        async def _fetch_klines_window(self,symbol,interval,limit,end_time_ms):
+            calls.append((symbol,interval,limit,end_time_ms))
+            return [Candle(100,101,99,100,i*HOUR) for i in range(end_time_ms//HOUR-199,end_time_ms//HOUR+1)]
+    monkeypatch.setattr(route,"MarketDataService",FakeMarket)
+    result = asyncio.run(route.chart_history("BTCUSDT",2281*HOUR))
+    assert calls == [("BTCUSDT","1h",200,2281*HOUR)]
+    assert len(result["candles"]) == 199
+    assert result["candles"][-1][0] == 2280*HOUR
+    assert result["has_more"]
+    result = asyncio.run(route.chart_history("BTCUSDT",850*HOUR))
+    assert result["candles"][0][0] == 841*HOUR
+    assert result["candles"][-1][0] == 849*HOUR
+    assert not result["has_more"]
+    assert asyncio.run(route.chart_history("UNKNOWN",2281*HOUR))["candles"] == []
+    assert asyncio.run(route.chart_history("BTCUSDT",840*HOUR))["candles"] == []
+    assert len(calls) == 2
+    assert book.read_text() == original
