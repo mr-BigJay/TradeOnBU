@@ -1,3 +1,4 @@
+import { SRPage } from "./SRPage";
 import { TrendlinePage } from "./TrendlinePage";
 import { RangeBreakPage } from "./RangeBreakPage";
 import { SilverReportPage } from "./SilverReportPage";
@@ -13,7 +14,7 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "trendline" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "sr" | "trendline" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
 type NavItem = { id: Page; label: string; short: string };
 
@@ -26,6 +27,7 @@ const NAV: NavItem[] = [
 ];
 
 const MENU: NavItem[] = [
+  { id: "sr", label: "S&R", short: "SR" },
   { id: "trendline", label: "ترندلاین", short: "TL" },
   { id: "silver", label: "ربات نقره آلپاری", short: "Ag" },
   { id: "gold", label: "ربات طلای آلپاری", short: "Au" },
@@ -158,7 +160,7 @@ export default function App() {
         </nav>
       </header>
 
-      <main className={page === "trendline" ? "app-main tl-main" : page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
+      <main className={(page === "trendline" || page === "sr") ? "app-main tl-main" : page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
         {page === "menu" && (
           <section className="card">
             <h1>منو</h1>
@@ -170,6 +172,7 @@ export default function App() {
         {page === "silver" && <SilverReportPage />}
         {page === "gold" && <GoldReportPage />}
         {page === "trendline" && <TrendlinePage />}
+        {page === "sr" && <SRPage />}
         {page === "rangebreak" && <RangeBreakPage />}
         {page === "behdark" && <BehDarkPage />}
         {page === "bitunix" && <BitunixAccountPage />}
