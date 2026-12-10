@@ -49,5 +49,23 @@ class SRTests(unittest.TestCase):
             self.assertEqual([r["rank"] for r in rows if r["group"]==group],list(range(1,31)))
         self.assertFalse({"XAUUSDT","SPYUSDT","USDCUSDT"} & {r["symbol"] for r in rows})
 
+    def test_progressive_publication(self):
+        from app.services import sr_scanner as scanner
+        from unittest.mock import patch
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from copy import deepcopy
+        assets=["BTC","NVDA"]
+        pairs=[dict(symbol=s+"USDT",base=s,quote="USDT",symbolStatus="OPEN") for s in assets]
+        tickers=[dict(symbol=s+"USDT",lastPrice="1",quoteVol="10") for s in assets]
+        snapshots=[]
+        with TemporaryDirectory() as tmp, patch.object(scanner,"BOOK",Path(tmp)/"snapshot.json"), patch.object(scanner,"get",side_effect=[pairs,tickers]), patch.object(scanner,"history",return_value=self.bars()), patch.object(scanner,"detect",return_value=[]), patch.object(scanner,"save",side_effect=lambda r:snapshots.append(deepcopy(r))):
+            scanner.scan(None)
+        self.assertEqual(len(snapshots[0]["markets"]),2)
+        self.assertEqual(snapshots[0]["progress"],dict(done=0,total=6,scanning=True))
+        self.assertEqual(snapshots[1]["progress"]["done"],3)
+        self.assertEqual(snapshots[-1]["progress"],dict(done=6,total=6,scanning=False))
+        self.assertTrue(all(len(v)==3 for v in snapshots[-1]["results"].values()))
+
 if __name__=="__main__":
     unittest.main()
