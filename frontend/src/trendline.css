@@ -37,3 +37,9 @@ main.app-main.tl-main{max-width:1600px;margin-inline:auto;padding:clamp(10px,2vw
 .tl-measure-result span{display:grid;gap:4px}.tl-measure-result b{font-size:.95rem;color:#f8e4ba}.tl-measure-result small{grid-column:1/-1;color:var(--muted);font-size:.72rem}
 .tl-chart-workspace .tl-chart{width:100%;touch-action:pan-y}
 @media(max-width:550px){.tl-chart-panel>header{flex-wrap:wrap}.tl-chart-settings label{flex-basis:100%}.tl-chart-settings input[type=range]{max-width:none}}
+
+.tl-width-control{display:flex;align-items:center;gap:5px;font-size:.73rem;color:var(--muted)}
+.tl-width-control input{width:62px;accent-color:var(--mint)}
+.tl-measure-result span small{font-size:.7rem;grid-column:auto}
+@media(min-width:901px){.tl-grid:not(.tl-chart-wide){grid-template-columns:minmax(0,var(--tl-market-fr,1.22fr)) minmax(0,var(--tl-chart-fr,1fr))}}
+@media(max-width:900px){.tl-width-control{display:none}}
