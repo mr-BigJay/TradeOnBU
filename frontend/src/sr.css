@@ -16,3 +16,5 @@
 .sr-page .sr-zone-scroll{overflow:auto}.sr-page .sr-zone-scroll td,.sr-page .sr-zone-scroll th{padding:10px 8px;font-size:.74rem}
 @media(max-width:1100px){.sr-page .sr-zone-columns{grid-template-columns:1fr}}
 @media(max-width:900px){.sr-page .sr-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"markets" "chart" "levels"}.sr-page .sr-scroll{max-height:310px}}
+
+.sr-page .sr-stats{grid-template-columns:repeat(7,minmax(0,1fr))}.sr-page .sr-progress{display:flex;align-items:center;gap:12px;margin:12px 0;color:var(--muted);font-size:.82rem}.sr-page .sr-progress progress{flex:1;accent-color:var(--mint);height:12px;min-width:0}@media(max-width:900px){.sr-page .sr-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}

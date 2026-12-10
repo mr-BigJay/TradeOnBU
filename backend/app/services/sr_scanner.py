@@ -14,11 +14,16 @@ STABLE=set("USDT USDC DAI FDUSD USDE USDS USD1 TUSD PYUSD USDP BUSD USDD RLUSD G
 # Known equity contracts from the project; public pair metadata has no
 # documented asset class. Unknown symbols are not asserted to be crypto.
 STOCKS=set("NVDA AAPL GOOGL GOOG MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JNJ ASML MU COST AMD NFLX PLTR INTC CSCO IBM AMAT QCOM CRM LRCX GS BA DIS DELL HOOD COIN MSTR CRCL HPE".split())
+# Additional listed stock perps reviewed against https://www.bitunix.com/tradfi
+# 2026-12-10; public trading_pairs does not expose an asset class.
+STOCKS.update("SNDK SKHYNIX SPCX ANT SKHY SAMSUNG NBIS BE BMNR MINIMAX NET ZHIPU COHR ZHONGJI MRVL IREN AXTI CRWV FRHC CBRS SOFI AAOI TENCENT MARA CXMT WDC UNITREE LITE MRNA ADBE SHAZ APP SMR STRC PANW SMCI TTWO USAR ASTS BABA BRKB GIGADEV CIEN GLW BNC RKLB STXX IONQ DJT CRDO BBX USDEX ARM CYPH UBER SNPS FWDI PENG XIAOMI ALAB LGELECTRONICS OXY NOW RDDT SONY SNOW VKTX ONDS TER KLAC BAC SAMSUNGEM GEV CRML NOK BYD HYUNDAI TXN AMC OKLO GTLB ACN FLNC HUT ZS CVNA PAYP RIVN ZM BSP GME MELI TEAM BOT CAT PYPL GPRO MP ANET HANMI NIO MDB PATH VST EBAY TEM UNH PFE IBKR DKNG NVO WEN BX POPMART PDD FUTU SECZ FLEX NAVER TWST NKE HD SHOP APLD RUM DDOG KUAISHOU RDW CEG NU INFQ SHEIN AMGN MCD QBTS MRK AKAM PEP AGPU MEITUAN MDT".split())
+NON_CRYPTO=set("XAU XAG NATGAS CL BZ COPPER XPT XPD PAXG XAUT SOXL SOXS KORU QQQ TQQQ MUU SNXX SPY SQQQ EWY NVDL UVXY DRAM CSOPSKHYNIX2L MSTU MVLL INTW CSOPSAMSUNG2L SKDD TBT RAM SOXX KSTR SKUU TSLL EWT TZA TMF ZCSH EWJ EWZS GDX AMDL SHLD IWM DAMD URNM NVD ANUU XLE LYTE ANDD EWZ BWET SMH BITO XBI ARTY IGV KODEX200".split())
+GROUP_LIMIT=30
 CACHE={}
 logger=logging.getLogger(__name__)
 
 def universe(pairs,tickers):
-    eligible={p["symbol"]:p for p in pairs if p.get("symbolStatus")=="OPEN" and p.get("quote")=="USDT" and p.get("base") not in STABLE}
+    eligible={p["symbol"]:p for p in pairs if p.get("symbolStatus")=="OPEN" and p.get("quote")=="USDT" and p.get("base") not in STABLE | NON_CRYPTO}
     rows=[]
     for t in tickers:
         s=t["symbol"]
@@ -27,18 +32,16 @@ def universe(pairs,tickers):
             turnover=float(t["quoteVol"])
             price=float(t["lastPrice"])
         except (ValueError,TypeError,KeyError): continue
-        if not (0<turnover<float("inf") and 0<price<float("inf")): continue
+        if not (0<=turnover<float("inf") and 0<price<float("inf")): continue
         rows.append(dict(symbol=s,group="stocks" if eligible[s]["base"] in STOCKS else "other",turnover=turnover,price=price))
     rows.sort(key=lambda t:(-t["turnover"],t["symbol"]))
-    for i,t in enumerate(rows,1): t["rank"]=i
-    # Mixed 50: guarantee up to ten recognized stock contracts, fill by
-    # exchange-wide turnover rank. No synthetic symbols or silent substitution.
-    selected=rows[:50]
-    for stock in [t for t in rows if t["group"]=="stocks"][:10]:
-        if stock in selected: continue
-        replacement=next((t for t in reversed(selected) if t["group"]!="stocks"),None)
-        if replacement is not None: selected.remove(replacement); selected.append(stock)
-    return sorted(selected,key=lambda t:t["rank"])
+    selected=[]
+    for group in ("other","stocks"):
+        subset=[t for t in rows if t["group"]==group][:GROUP_LIMIT]
+        for i,t in enumerate(subset,1):
+            t["rank"]=i
+        selected.extend(subset)
+    return selected
 
 def get(client,name,**params):
     # Conservative request pacing to leave headroom for existing workers.
@@ -96,19 +99,33 @@ def scan(client):
     active={m["symbol"] for m in markets}
     for key in list(CACHE):
         if key[0] not in active: del CACHE[key]
-    results={}
+    # Retain last successful data for surviving markets while rescanning.
+    previous={}
+    if BOOK.exists():
+        try: previous=json.loads(BOOK.read_text())
+        except (OSError,ValueError): pass
+    results={m["symbol"]:dict(previous.get("results",{}).get(m["symbol"],{})) for m in markets}
+    total=len(markets)*len(FRAMES)
+    completed=0
+    report=dict(checked=previous.get("checked",0),ranked_at=now//1000,markets=markets,results=results,
+                ranking="24h quote turnover; separate top 30 non-stock and top 30 known equities",
+                progress=dict(done=0,total=total,scanning=True))
+    save(report)
     for m in markets:
         s=m["symbol"]
-        frames={}
         for tf in FRAMES:
             try:
                 bars=history(client,s,tf,now)
-                frames[tf]={"candles":bars,"zones":detect(bars),"last_closed":bars[-1][0]+FRAMES[tf][0]}
+                results[s][tf]={"candles":bars,"zones":detect(bars),"last_closed":bars[-1][0]+FRAMES[tf][0]}
             except Exception as exc:
                 CACHE.pop((s,tf),None)
-                frames[tf]={"error":str(exc)[:160],"candles":[],"zones":[]}
-        results[s]=frames
-    save(dict(checked=int(time.time()),ranked_at=now//1000,markets=markets,results=results,ranking="24h quote turnover; mixed 50 with up to 10 known equities reserved"))
+                results[s][tf]={"error":str(exc)[:160],"candles":[],"zones":[]}
+            completed+=1
+        report["progress"]["done"]=completed
+        save(report)
+        logger.info("S/R progress %d/%d frames; %s",completed,total,s)
+    report.update(checked=int(time.time()),progress=dict(done=total,total=total,scanning=False))
+    save(report)
 
 def run():
     with httpx.Client(timeout=12) as client:
