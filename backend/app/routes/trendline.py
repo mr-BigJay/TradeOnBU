@@ -1,9 +1,15 @@
 import json
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from app.domain.candle_quality import price_shape
+from app.services.market_data import MarketDataService
 from app.routes.auth import require_dashboard_access
 from app.services.trendline_breakout import BOOK, account
 
 router = APIRouter(dependencies=[Depends(require_dashboard_access)])
+
+CHART_HISTORY_BARS = 2160
+CHART_HOUR = 3_600_000
+CHART_PAGE_SIZE = 200
 
 def market_row(symbol, state, group, error):
     prices = state.get("prices", [])
@@ -43,3 +49,30 @@ def snapshot(symbol: str = "BTCUSDT"):
     if not state or not state.get("prices"):
         return dict(ready=False,**data)
     return {**data,**state,"closed":state["closed"][-30:][::-1],"ready":True}
+
+
+@router.get("/api/gui/trendline/history")
+async def chart_history(symbol: str, before: int):
+    """Read-only, paginated chart backfill; never feeds the trading worker."""
+    if not BOOK.exists():
+        return dict(candles=[], has_more=False)
+    book = json.loads(BOOK.read_text())
+    state = book.get("states", {}).get(symbol)
+    if not state or not state.get("candles"):
+        return dict(candles=[], has_more=False)
+    recent = state["candles"]
+    latest = recent[-1][0]
+    cutoff = latest - (CHART_HISTORY_BARS-1)*CHART_HOUR
+    if before <= cutoff or before > latest:
+        return dict(candles=[], has_more=False)
+    try:
+        # One bounded exchange request per page, only when a chart is opened.
+        page = await MarketDataService()._fetch_klines_window(
+            symbol, "1h", CHART_PAGE_SIZE, end_time_ms=before)
+    except Exception as exc:
+        raise HTTPException(503, "Older chart candles temporarily unavailable") from exc
+    rows = {b.time_ms: [b.time_ms,b.open,b.high,b.low,b.close]
+            for b in page if cutoff <= b.time_ms < before and price_shape(b)}
+    candles = [rows[t] for t in sorted(rows)]
+    has_more = bool(candles and candles[0][0] > cutoff and len(page) >= CHART_PAGE_SIZE)
+    return dict(candles=candles, has_more=has_more)
