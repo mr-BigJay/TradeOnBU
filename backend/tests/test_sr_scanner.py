@@ -67,5 +67,47 @@ class SRTests(unittest.TestCase):
         self.assertEqual(snapshots[-1]["progress"],dict(done=6,total=6,scanning=False))
         self.assertTrue(all(len(v)==3 for v in snapshots[-1]["results"].values()))
 
+    def history_fixture(self, symbol="BTCUSDT", bad=None, gap=False):
+        from app.services import sr_scanner as scanner
+        from unittest.mock import patch
+        step,cap=scanner.FRAMES["1h"]
+        rows=[]
+        for i in range(800):
+            t=(i+1)*step
+            if gap and i>=400: t+=48*step
+            rows.append(dict(time=t,open="100",high="101",low="99",close="100"))
+        # Exactly at the boundary between two 200-candle pages: open
+        # equals the prior close but lies below the actual traded low.
+        rows[600].update(open="100",high="104",low="101",close="102")
+        if bad=="open": rows[600]["open"]="98"
+        if bad=="close": rows[600]["close"]="105"
+        if bad=="nan": rows[600]["open"]="nan"
+        now=rows[-1]["time"]+step
+        if gap: now+=2*step
+        def page(client,name,**params):
+            return list(reversed([r for r in rows if r["time"]<params["endTime"]][-200:]))
+        with patch.object(scanner,"CACHE",{}),patch.object(scanner,"get",side_effect=page):
+            bars=scanner.history(None,symbol,"1h",now)
+            if not gap:
+                self.assertEqual(scanner.history(None,symbol,"1h",now),bars)
+        return bars,rows[600]["time"],cap
+
+    def test_carried_open_across_page_preserves_raw_extremes(self):
+        bars,t,cap=self.history_fixture()
+        self.assertEqual(len(bars),cap)
+        self.assertEqual(next(b for b in bars if b[0]==t),[t,100.,104.,101.,102.])
+
+    def test_unverified_or_invalid_ohlc_rejected(self):
+        for bad in ("open","close","nan"):
+            with self.subTest(bad=bad),self.assertRaisesRegex(ValueError,"Invalid OHLC"):
+                self.history_fixture(bad=bad)
+
+    def test_stock_session_gaps_allowed_crypto_not(self):
+        bars,t,cap=self.history_fixture(symbol="NVDAUSDT",gap=True)
+        self.assertEqual(len(bars),cap)
+        self.assertTrue(any(b[0]-a[0]>3600000 for a,b in zip(bars,bars[1:])))
+        with self.assertRaisesRegex(ValueError,"Latest closed candle unavailable|Missing candles"):
+            self.history_fixture(gap=True)
+
 if __name__=="__main__":
     unittest.main()
