@@ -1,0 +1,20 @@
+import json
+from fastapi import APIRouter, Depends, Query
+from app.routes.auth import require_dashboard_access
+from app.services.sr_scanner import BOOK, FRAMES
+
+router=APIRouter(dependencies=[Depends(require_dashboard_access)])
+
+@router.get("/api/gui/sr")
+def snapshot(symbol: str="", frame: str=Query("1h",pattern="^(1h|4h|1d)$")):
+    if not BOOK.exists():
+        return {"ready":False,"markets":[]}
+    report=json.loads(BOOK.read_text())
+    rows=[]
+    for market in report["markets"]:
+        data=report["results"][market["symbol"]][frame]
+        rows.append({**market,"zones":data["zones"],"error":data.get("error"),"last_closed":data.get("last_closed")})
+    selected=symbol or (rows[0]["symbol"] if rows else "")
+    detail=report["results"].get(selected,{}).get(frame,{})
+    return {"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
+            "ranking":report["ranking"],"markets":rows,"symbol":selected,"detail":detail}

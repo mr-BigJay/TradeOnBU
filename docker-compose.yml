@@ -33,6 +33,17 @@ services:
     volumes:
       - ./data/trendline-live:/app/data/trendline-live
 
+  sr-scanner:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.sr_scanner"]
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - ./data/sr-live:/app/data/sr-live
+    cpus: 0.5
+    mem_limit: 256m
+
   caddy:
     image: caddy:2.8-alpine
     restart: unless-stopped
