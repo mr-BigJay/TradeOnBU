@@ -1,56 +1,55 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { apiFetch } from "./api";
+import { SRChart, num, zoneColor, type Bar, type Zone } from "./SRChart";
+import "./trendline.css";
 import "./sr.css";
 
-type Bar=[number,number,number,number,number];
-type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[]};
 type Market={symbol:string;group:string;rank:number;price:number;turnover:number;zones:Zone[];error?:string;last_closed?:number};
 type Report={ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
-const num=(n:number)=>n.toLocaleString("en-US",{maximumSignificantDigits:7});
 const pct=(n:number)=>n.toFixed(2)+"%";
-const color=(z:Zone)=>z.kind==="support"?"#38d9a9":"#f47791";
-function Chart({bars,zones,count}:{bars:Bar[];zones:Zone[];count:number}){
-  const shown=bars.slice(-count);
-  if(!shown.length)return <p>داده معتبر موجود نیست.</p>;
-  const w=940,h=390, left=12,right=836,top=16,bottom=354;
-  const min=Math.min(...shown.map(b=>b[3]),...zones.map(z=>z.low));
-  const max=Math.max(...shown.map(b=>b[2]),...zones.map(z=>z.high));
-  const pad=(max-min||max*.01)*.06;
-  const y=(v:number)=>bottom-(v-min+pad)/(max-min+2*pad)*(bottom-top);
-  const x=(i:number)=>left+(i+.5)*(right-left)/shown.length;
-  const bw=Math.max(.7,(right-left)/shown.length*.65);
-  return <svg className="sr-chart" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="نمودار کندل و نواحی حمایت مقاومت">
-    {Array.from({length:6},(_,i)=>min-pad+(max-min+2*pad)*i/5).map((v,i)=><g key={i}><line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="#273344"/><text x={right+8} y={y(v)+4} fill="#91a2ba" fontSize="11">{num(v)}</text></g>)}
-    {zones.map(z=><g key={z.kind+z.center}><rect x={left} y={y(z.high)} width={right-left} height={Math.max(1,y(z.low)-y(z.high))} fill={color(z)} opacity=".15"/><line x1={left} x2={right} y1={y(z.center)} y2={y(z.center)} stroke={color(z)} strokeDasharray="5 4"/><text x={right+8} y={y(z.center)+4} fill={color(z)} fontSize="11">{num(z.center)}</text></g>)}
-    {shown.map((b,i)=>{const c=b[4]>=b[1]?"#38d9a9":"#f47791";return <g key={b[0]}><line x1={x(i)} x2={x(i)} y1={y(b[2])} y2={y(b[3])} stroke={c}/><rect x={x(i)-bw/2} y={Math.min(y(b[1]),y(b[4]))} width={bw} height={Math.max(1,Math.abs(y(b[1])-y(b[4])))} fill={c}/><title>{new Date(b[0]).toISOString()} O {num(b[1])} H {num(b[2])} L {num(b[3])} C {num(b[4])}</title></g>})}
-    {zones.flatMap(z=>z.touch_times.map(t=>{const i=shown.findIndex(b=>b[0]===t);return i<0?null:<circle key={z.center+":"+t} cx={x(i)} cy={y(z.center)} r="3.5" stroke={color(z)} strokeWidth="1.5" fill="#121a27"/>}))}
-    {[0,Math.floor(shown.length/2),shown.length-1].map((i,j)=><text key={j} x={x(i)} y={377} fill="#91a2ba" textAnchor={j===0?"start":j===2?"end":"middle"} fontSize="11">{new Date(shown[i][0]).toISOString().slice(0,10)}</text>)}
-  </svg>;
-}
+const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const emptyBars:Bar[]=[],emptyZones:Zone[]=[];
 export function SRPage(){
   const [frame,setFrame]=useState("1h"),[symbol,setSymbol]=useState("");
-  const [report,setReport]=useState<Report|null>(null),[error,setError]=useState(""),[query,setQuery]=useState("");
-  const [group,setGroup]=useState("all"),[near,setNear]=useState(false),[count,setCount]=useState(720);
+  const [report,setReport]=useState<Report|null>(null),[loaded,setLoaded]=useState(""),[error,setError]=useState(""),[query,setQuery]=useState("");
+  const [group,setGroup]=useState("all"),[near,setNear]=useState(false),[wide,setWide]=useState(false),[chartShare,setChartShare]=useState(67);
+  const requestKey=frame+":"+symbol;
   useEffect(()=>{
     let active=true;
-    const load=()=>apiFetch("/api/gui/sr?frame="+frame+"&symbol="+encodeURIComponent(symbol)).then((r:Report)=>{if(active){setReport(r);setError("");}}).catch((e:Error)=>{if(active)setError(e.message)});
-    setReport(null);load();const timer=window.setInterval(load,30000);
-    return()=>{active=false;window.clearInterval(timer)};
-  },[frame,symbol]);
-  const rows=report?.markets??[], selected=rows.find(m=>m.symbol===report?.symbol);
-  const visible=rows.filter(m=>(group==="all"||m.group===group)&&m.symbol.includes(query.toUpperCase())&&(!near||m.zones.some(z=>z.distance<=1)));
-  const zones=report?.detail?.zones??[];
+    async function load(){
+      try{
+        const r:Report=await apiFetch("/api/gui/sr?frame="+frame+"&symbol="+encodeURIComponent(symbol));
+        if(!active)return;
+        setReport(r);setLoaded(requestKey);setError("");
+        if(r.markets.length&&!r.markets.some(m=>m.symbol===symbol))setSymbol(r.markets[0].symbol);
+      }catch(e){if(active)setError(e instanceof Error?e.message:String(e));}
+    }
+    void load();const timer=window.setInterval(load,30000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[frame,symbol,requestKey]);
+  const rows=report?.markets??[], selected=rows.find(m=>m.symbol===symbol);
+  const detail=loaded===requestKey&&report?.symbol===symbol?report.detail:undefined;
+  const visible=rows.filter(m=>(group==="all"||m.group===group)&&m.symbol.includes(query.trim().toUpperCase())&&(!near||m.zones.some(z=>z.distance<=1)));
+  const zones=detail?.zones??emptyZones, bars=detail?.candles??emptyBars;
   const valid=rows.filter(m=>!m.error).length;
-  return <section className="sr-page" dir="rtl">
-    <div className="sr-head"><div><h1>S&amp;R <small>SCANNER</small></h1><p>اسکن حمایت و مقاومت | Bitunix Futures | فقط تحلیل</p></div><span className="sr-pill">{report?.ready?"آخرین اسکن ثبت شد":"در انتظار داده"}</span></div>
-    <div className="sr-metrics"><div><small>نمادها</small><strong>{rows.length}/50</strong></div><div><small>داده معتبر</small><strong>{valid}</strong></div><div><small>نزدیک ناحیه (۱٪)</small><strong>{rows.filter(m=>m.zones.some(z=>z.distance<=1)).length}</strong></div><div><small>آخرین اسکن</small><strong>{report?.checked?new Date(report.checked*1000).toLocaleTimeString("fa-IR"):"—"}</strong></div></div>
-    <div className="sr-controls"><div>{["1h","4h","1d"].map(tf=><button type="button" className={tf===frame?"sr-active":""} key={tf} onClick={()=>setFrame(tf)}>{tf}</button>)}</div><input placeholder="جستجوی نماد" value={query} onChange={e=>setQuery(e.target.value)}/><select value={group} onChange={e=>setGroup(e.target.value)}><option value="all">همه بازارها</option><option value="stocks">سهام شناخته‌شده</option><option value="other">سایر نمادها</option></select><label><input type="checkbox" checked={near} onChange={e=>setNear(e.target.checked)}/> فقط نزدیک ناحیه</label></div>
-    {error&&<p role="alert" className="sr-error">{error}</p>}
-    {report?.checked&&Date.now()/1000-report.checked>1800&&<p className="sr-error">داده اسکن قدیمی است؛ وضعیت سرویس را بررسی کنید.</p>}
-    <div className="sr-layout"><div className="sr-list"><table><thead><tr><th>رنک</th><th>نماد</th><th>قیمت اسکن</th><th>حمایت</th><th>مقاومت</th></tr></thead><tbody>{visible.map(m=>{const s=m.zones.find(z=>z.kind==="support"),r=m.zones.find(z=>z.kind==="resistance");return <tr key={m.symbol} className={selected?.symbol===m.symbol?"sr-selected":""}><td>{m.rank}</td><td><button type="button" onClick={()=>setSymbol(m.symbol)}>{m.symbol}</button><small>{m.error?"داده نامعتبر":m.group==="stocks"?"Stock perp":""}</small></td><td>{num(m.price)}</td><td className="sr-green">{s?pct(s.distance):"—"}</td><td className="sr-red">{r?pct(r.distance):"—"}</td></tr>})}</tbody></table>{!visible.length&&<p>نمادی برای نمایش وجود ندارد.</p>}</div>
-    <div className="sr-detail"><div className="sr-chart-head"><strong dir="ltr">{selected?.symbol??"—"} · {frame}</strong><select value={count} onChange={e=>setCount(Number(e.target.value))}><option value={120}>120 کندل</option><option value={360}>360 کندل</option><option value={720}>همه کندل‌ها</option></select></div>
-    {report?.detail?.error&&<p className="sr-error">{report.detail.error}</p>}<Chart bars={report?.detail?.candles??[]} zones={zones} count={count}/>
-    <div className="sr-zones">{zones.map(z=><div key={z.kind+z.center} style={{borderRight:"3px solid "+color(z)}}><strong style={{color:color(z)}}>{z.kind==="support"?"حمایت":"مقاومت"} · {z.score}/100</strong><span dir="ltr">{num(z.low)} – {num(z.high)}</span><small>{z.touches} برخورد · فاصله {pct(z.distance)} {z.flip?"· تغییر نقش":""}</small></div>)}</div></div></div>
-    <p className="sr-foot">رتبه بر اساس ارزش معاملات ۲۴ ساعت؛ حداکثر ۱۰ سهم شناخته‌شده در ترکیب ۵۰ نماد رزرو شده‌اند. فاصله ناحیه از آخرین کندل بسته‌شده محاسبه می‌شود. بدون سفارش و هزینه AI.</p>
+  return <section className="tl sr-page" dir="rtl">
+    <header className="tl-head"><div><small>BITUNIX / MARKET STRUCTURE</small><h1>اسکنر S&amp;R</h1></div><div className="tl-status">{error?"خطای دریافت گزارش":report?.checked?(Date.now()/1000-report.checked>1800?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(report.checked*1000):"در انتظار گزارش"}</div></header>
+    <div className="tl-stats sr-stats">{[["نمادها",rows.length+"/50"],["داده معتبر",valid],["نزدیک ناحیه (۱٪)",rows.filter(m=>m.zones.some(z=>z.distance<=1)).length],["حمایت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="support").length,0)],["مقاومت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="resistance").length,0)]].map(([label,value])=><div key={label}><span>{label}</span><b dir="ltr">{value}</b></div>)}</div>
+    {error&&<p className="sr-error" role="alert">{error}</p>}
+    <div className={"sr-layout"+(wide?" sr-wide":"")} style={{"--sr-market":(100-chartShare)+"fr","--sr-chart":chartShare+"fr"} as CSSProperties}>
+      <section className="tl-panel sr-markets"><header><h2>بازارها</h2><span>{visible.length} نماد · حجم ۲۴ ساعت</span></header>
+        <div className="tl-tools"><div>{[["all","همه"],["other","ارزها / سایر"],["stocks","سهام"]].map(([g,label])=><button type="button" aria-pressed={group===g} key={g} onClick={()=>setGroup(g)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جستجوی نماد" placeholder="جستجوی نماد"/><label className="sr-near"><input type="checkbox" checked={near} onChange={e=>setNear(e.target.checked)}/> فقط نزدیک ناحیه</label></div>
+        <div className="tl-scroll sr-scroll"><table><thead><tr><th>رنک</th><th>نماد</th><th>قیمت اسکن</th><th>حمایت %</th><th>مقاومت %</th></tr></thead><tbody>{visible.map(m=>{const s=m.zones.find(z=>z.kind==="support"),r=m.zones.find(z=>z.kind==="resistance");return <tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>setSymbol(m.symbol)}><td>{m.rank}</td><td><button type="button" className="tl-ticker" onClick={()=>setSymbol(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button><small className="sr-market-kind">{m.error?"داده نامعتبر":m.group==="stocks"?"Stock perp":""}</small></td><td dir="ltr">{num(m.price)}</td><td className="sr-green" dir="ltr">{s?pct(s.distance):"—"}</td><td className="sr-red" dir="ltr">{r?pct(r.distance):"—"}</td></tr>})}</tbody></table>{!visible.length&&<p className="tl-empty">نمادی برای نمایش وجود ندارد.</p>}</div>
+      </section>
+      <section className="tl-panel sr-chart-panel"><header><strong dir="ltr">{symbol||"—"}</strong><div className="tl-tools sr-tf"><div>{["1h","4h","1d"].map(tf=><button type="button" aria-pressed={tf===frame} key={tf} onClick={()=>setFrame(tf)}>{tf.toUpperCase()}</button>)}</div></div><label className="tl-width-control">عرض چارت <input type="range" min="50" max="80" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header>
+        <div className="tl-quote"><b dir="ltr">{num(selected?.price)} <small>USDT</small></b><span>{bars.length} کندل · {frame.toUpperCase()}</span></div>
+        {detail?.error&&<p className="sr-error">{detail.error}</p>}
+        <SRChart key={symbol+":"+frame} symbol={symbol} frame={frame} bars={bars} zones={zones}/>
+      </section>
+      <section className="tl-panel sr-levels"><header><h2>لیست حمایت و مقاومت</h2><span dir="ltr">{symbol||"—"} · {frame.toUpperCase()}</span></header>
+        <div className="sr-zone-columns">{(["support","resistance"] as const).map(kind=><div key={kind} className="sr-zone-column"><h3 className={kind==="support"?"sr-green":"sr-red"}>{kind==="support"?"حمایت‌ها":"مقاومت‌ها"}</h3><div className="sr-zone-scroll"><table><thead><tr><th>محدوده قیمت</th><th>اعتبار</th><th>برخورد</th><th>فاصله</th><th>آخرین برخورد</th><th>تغییر نقش</th></tr></thead><tbody>{zones.filter(z=>z.kind===kind).map(z=><tr key={z.center}><td dir="ltr" style={{color:zoneColor(z)}}>{num(z.low)} – {num(z.high)}</td><td dir="ltr">{z.score}/100</td><td>{z.touches}</td><td dir="ltr">{pct(z.distance)}</td><td>{stamp(z.last)}</td><td>{z.flip?"بله":"—"}</td></tr>)}</tbody></table>{!zones.some(z=>z.kind===kind)&&<p className="tl-empty">{detail?"ناحیه معتبری پیدا نشد.":"در انتظار داده"}</p>}</div></div>)}</div>
+      </section>
+    </div>
+    <p className="sr-foot">رتبه بر اساس ارزش معاملات ۲۴ ساعت؛ حداکثر ۱۰ سهم شناخته‌شده در ترکیب ۵۰ نماد. فاصله از آخرین کندل بسته‌شده · فقط تحلیل · بدون هزینه AI.</p>
   </section>;
 }
