@@ -4,8 +4,8 @@ import { SRChart, num, zoneColor, type Bar, type Zone } from "./SRChart";
 import "./trendline.css";
 import "./sr.css";
 
-type Market={symbol:string;group:string;rank:number;price:number;turnover:number;zones:Zone[];error?:string;last_closed?:number};
-type Report={ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
+type Market={symbol:string;group:string;rank:number;price:number;turnover:number;zones:Zone[];error?:string;pending?:boolean;last_closed?:number};
+type Report={progress?:{done:number;total:number;scanning:boolean};ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
 const pct=(n:number)=>n.toFixed(2)+"%";
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const emptyBars:Bar[]=[],emptyZones:Zone[]=[];
@@ -31,15 +31,17 @@ export function SRPage(){
   const detail=loaded===requestKey&&report?.symbol===symbol?report.detail:undefined;
   const visible=rows.filter(m=>(group==="all"||m.group===group)&&m.symbol.includes(query.trim().toUpperCase())&&(!near||m.zones.some(z=>z.distance<=1)));
   const zones=detail?.zones??emptyZones, bars=detail?.candles??emptyBars;
-  const valid=rows.filter(m=>!m.error).length;
+  const valid=rows.filter(m=>!m.error&&!m.pending).length;
+  const progress=report?.progress;
   return <section className="tl sr-page" dir="rtl">
-    <header className="tl-head"><div><small>BITUNIX / MARKET STRUCTURE</small><h1>اسکنر S&amp;R</h1></div><div className="tl-status">{error?"خطای دریافت گزارش":report?.checked?(Date.now()/1000-report.checked>1800?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(report.checked*1000):"در انتظار گزارش"}</div></header>
-    <div className="tl-stats sr-stats">{[["نمادها",rows.length+"/50"],["داده معتبر",valid],["نزدیک ناحیه (۱٪)",rows.filter(m=>m.zones.some(z=>z.distance<=1)).length],["حمایت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="support").length,0)],["مقاومت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="resistance").length,0)]].map(([label,value])=><div key={label}><span>{label}</span><b dir="ltr">{value}</b></div>)}</div>
+    <header className="tl-head"><div><small>BITUNIX / MARKET STRUCTURE</small><h1>اسکنر S&amp;R</h1></div><div className="tl-status">{error?"خطای دریافت گزارش":progress?.scanning?"در حال اسکن":report?.checked?(Date.now()/1000-report.checked>1800?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(report.checked*1000):"در انتظار گزارش"}</div></header>
+    <div className="tl-stats sr-stats">{[["نمادها",rows.length+"/60"],["ارزها",rows.filter(m=>m.group==="other").length+"/30"],["سهام",rows.filter(m=>m.group==="stocks").length+"/30"],["داده معتبر",valid],["نزدیک ناحیه (۱٪)",rows.filter(m=>m.zones.some(z=>z.distance<=1)).length],["حمایت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="support").length,0)],["مقاومت‌ها",rows.reduce((n,m)=>n+m.zones.filter(z=>z.kind==="resistance").length,0)]].map(([label,value])=><div key={label}><span>{label}</span><b dir="ltr">{value}</b></div>)}</div>
+    {progress?.scanning&&<div className="sr-progress"><span>پیشرفت اسکن · {progress.done}/{progress.total} تایم‌فریم</span><progress max={Math.max(1,progress.total)} value={progress.done}/></div>}
     {error&&<p className="sr-error" role="alert">{error}</p>}
     <div className={"sr-layout"+(wide?" sr-wide":"")} style={{"--sr-market":(100-chartShare)+"fr","--sr-chart":chartShare+"fr"} as CSSProperties}>
-      <section className="tl-panel sr-markets"><header><h2>بازارها</h2><span>{visible.length} نماد · حجم ۲۴ ساعت</span></header>
+      <section className="tl-panel sr-markets"><header><h2>بازارها</h2><span>{visible.length} نماد · رتبه هر گروه</span></header>
         <div className="tl-tools"><div>{[["all","همه"],["other","ارزها / سایر"],["stocks","سهام"]].map(([g,label])=><button type="button" aria-pressed={group===g} key={g} onClick={()=>setGroup(g)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جستجوی نماد" placeholder="جستجوی نماد"/><label className="sr-near"><input type="checkbox" checked={near} onChange={e=>setNear(e.target.checked)}/> فقط نزدیک ناحیه</label></div>
-        <div className="tl-scroll sr-scroll"><table><thead><tr><th>رنک</th><th>نماد</th><th>قیمت اسکن</th><th>حمایت %</th><th>مقاومت %</th></tr></thead><tbody>{visible.map(m=>{const s=m.zones.find(z=>z.kind==="support"),r=m.zones.find(z=>z.kind==="resistance");return <tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>setSymbol(m.symbol)}><td>{m.rank}</td><td><button type="button" className="tl-ticker" onClick={()=>setSymbol(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button><small className="sr-market-kind">{m.error?"داده نامعتبر":m.group==="stocks"?"Stock perp":""}</small></td><td dir="ltr">{num(m.price)}</td><td className="sr-green" dir="ltr">{s?pct(s.distance):"—"}</td><td className="sr-red" dir="ltr">{r?pct(r.distance):"—"}</td></tr>})}</tbody></table>{!visible.length&&<p className="tl-empty">نمادی برای نمایش وجود ندارد.</p>}</div>
+        <div className="tl-scroll sr-scroll"><table><thead><tr><th>رنک</th><th>نماد</th><th>قیمت اسکن</th><th>حمایت %</th><th>مقاومت %</th></tr></thead><tbody>{visible.map(m=>{const s=m.zones.find(z=>z.kind==="support"),r=m.zones.find(z=>z.kind==="resistance");return <tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>setSymbol(m.symbol)}><td>{m.rank}</td><td><button type="button" className="tl-ticker" onClick={()=>setSymbol(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button><small className="sr-market-kind">{m.pending?"در انتظار اسکن":m.error?"داده نامعتبر":m.group==="stocks"?"Stock perp":""}</small></td><td dir="ltr">{num(m.price)}</td><td className="sr-green" dir="ltr">{s?pct(s.distance):"—"}</td><td className="sr-red" dir="ltr">{r?pct(r.distance):"—"}</td></tr>})}</tbody></table>{!visible.length&&<p className="tl-empty">نمادی برای نمایش وجود ندارد.</p>}</div>
       </section>
       <section className="tl-panel sr-chart-panel"><header><strong dir="ltr">{symbol||"—"}</strong><div className="tl-tools sr-tf"><div>{["1h","4h","1d"].map(tf=><button type="button" aria-pressed={tf===frame} key={tf} onClick={()=>setFrame(tf)}>{tf.toUpperCase()}</button>)}</div></div><label className="tl-width-control">عرض چارت <input type="range" min="50" max="80" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header>
         <div className="tl-quote"><b dir="ltr">{num(selected?.price)} <small>USDT</small></b><span>{bars.length} کندل · {frame.toUpperCase()}</span></div>
@@ -50,6 +52,6 @@ export function SRPage(){
         <div className="sr-zone-columns">{(["support","resistance"] as const).map(kind=><div key={kind} className="sr-zone-column"><h3 className={kind==="support"?"sr-green":"sr-red"}>{kind==="support"?"حمایت‌ها":"مقاومت‌ها"}</h3><div className="sr-zone-scroll"><table><thead><tr><th>محدوده قیمت</th><th>اعتبار</th><th>برخورد</th><th>فاصله</th><th>آخرین برخورد</th><th>تغییر نقش</th></tr></thead><tbody>{zones.filter(z=>z.kind===kind).map(z=><tr key={z.center}><td dir="ltr" style={{color:zoneColor(z)}}>{num(z.low)} – {num(z.high)}</td><td dir="ltr">{z.score}/100</td><td>{z.touches}</td><td dir="ltr">{pct(z.distance)}</td><td>{stamp(z.last)}</td><td>{z.flip?"بله":"—"}</td></tr>)}</tbody></table>{!zones.some(z=>z.kind===kind)&&<p className="tl-empty">{detail?"ناحیه معتبری پیدا نشد.":"در انتظار داده"}</p>}</div></div>)}</div>
       </section>
     </div>
-    <p className="sr-foot">رتبه بر اساس ارزش معاملات ۲۴ ساعت؛ حداکثر ۱۰ سهم شناخته‌شده در ترکیب ۵۰ نماد. فاصله از آخرین کندل بسته‌شده · فقط تحلیل · بدون هزینه AI.</p>
+    <p className="sr-foot">رتبه بر اساس ارزش معاملات ۲۴ ساعت؛ ۳۰ ارز / سایر و حداکثر ۳۰ سهم شناخته‌شده، رتبه‌بندی جداگانه. فاصله از آخرین کندل بسته‌شده · فقط تحلیل · بدون هزینه AI.</p>
   </section>;
 }
