@@ -23,6 +23,45 @@ class SRTests(unittest.TestCase):
             self.assertLessEqual(z["last"],bars[-9][0])
             self.assertGreaterEqual(z["score"],55)
 
+    def test_merge_nearby_zones_without_duplicate_touches(self):
+        from app.services.sr_structure import merge_close_zones
+        bars=self.bars()
+        times=[b[0] for b in bars]
+        def zone(kind,lo,hi,score,indices):
+            return dict(kind=kind,low=lo,high=hi,center=(lo+hi)/2,
+                        score=score,touches=len(indices),flip=False,reaction=2.,
+                        first=times[indices[0]],last=times[indices[-1]],
+                        distance=1.,touch_times=[times[i] for i in indices])
+        zones=[
+            zone("resistance",59450,59510,94,[8,40,72]),
+            zone("resistance",60140,60210,93,[40,73,104]),
+            zone("resistance",60900,60960,85,[16,48,80]),
+            zone("support",45420,45490,81,[8,40,72]),
+            zone("support",46080,46150,70,[40,73,104]),
+        ]
+        merged=merge_close_zones(zones,600,47000,bars)
+        support=[z for z in merged if z["kind"]=="support"]
+        resistance=[z for z in merged if z["kind"]=="resistance"]
+        self.assertEqual(len(support),1)
+        self.assertEqual(len(resistance),2)
+        self.assertEqual((support[0]["low"],support[0]["high"]),(45420,46150))
+        first=next(z for z in resistance if z["low"]==59450)
+        self.assertEqual(first["high"],60210)
+        self.assertEqual(first["score"],94)
+        self.assertEqual(first["touches"],4)
+        self.assertAlmostEqual(first["distance"],26.489,places=3)
+        self.assertTrue(all(z["high"]-z["low"]<=.018*z["center"] for z in merged))
+
+    def test_merge_never_combines_opposite_roles(self):
+        from app.services.sr_structure import merge_close_zones
+        bars=self.bars()
+        times=[bars[8][0],bars[32][0]]
+        base=dict(low=99.9,high=100.1,center=100.,score=80,touches=2,
+                  flip=False,reaction=2.,first=times[0],last=times[1],
+                  distance=0.,touch_times=times)
+        merged=merge_close_zones([dict(base,kind="support"),dict(base,kind="resistance")],1.,100.,bars)
+        self.assertEqual({z["kind"] for z in merged},{"support","resistance"})
+
     def test_short_history(self):
         with self.assertRaises(ValueError):
             detect(self.bars()[:20])
