@@ -72,6 +72,7 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             if(!z||!validLine(z.line))continue;
             const col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
             line(z.line,z.half_width,col,z.confirmed?[]:[4,4]);
+            for(const [time,price] of z.line){const p=point({time,price});if(p)dot(p,col);}
             for(const c of z.clusters){
               const p=point({time:c.last,price:project(z.line,c.last)});if(p)dot(p,col);
             }
@@ -92,6 +93,8 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
           for(const e of history){
             if(!validLine(e.zone.line))continue;
             line(e.zone.line,e.zone.half_width,"#f59e0b",[5,4]);
+            const first=bars.find(c=>c[0]===e.first_close);
+            if(first&&e.first_close!==e.time){const p=point({time:first[0],price:first[4]});if(p)dot(p,"#f59e0b");}
             const b=bars.find(c=>c[0]===e.time);
             if(b){const p=point({time:b[0],price:b[4]});if(p){dot(p,"#f59e0b");label(p,e.side+" breakout","#f59e0b");}}
           }
@@ -175,7 +178,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
           setDrawings(d=>[...d,{mode:s.mode as "horizontal"|"vertical",a,b:a}].slice(-50));return;
         }
         if(!s.start||s.end){setStart(a);setEnd(null);setHover(a);}
-        else if(s.mode==="trend"){const first=s.start;setDrawings(d=>[...d,{mode:"trend",a:first,b:a}].slice(-50));setStart(null);setHover(null);}
+        else if(s.mode==="trend"){const first=s.start;setDrawings(d=>[...d,{mode:"trend" as const,a:first,b:a}].slice(-50));setStart(null);setHover(null);}
         else{setEnd(a);setHover(null);}
       });
       obs=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight)chart?.resize(el.clientWidth,el.clientHeight);});
