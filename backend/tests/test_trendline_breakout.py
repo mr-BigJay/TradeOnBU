@@ -27,7 +27,7 @@ def test_structural_zones_both_directions_and_clusters():
         assert zone is not None
         assert zone["confirmed"]
         assert zone["span"] >= MIN_SPAN
-        assert 15 <= abs(zone["angle"]) <= 45
+        assert 15 <= abs(zone["angle"]) <= 50
         assert len(zone["clusters"]) == 2
         assert all(c["raw"] >= 2 for c in zone["clusters"])
         assert abs(zone["half_width"]/zone["atr"]-.15) < 1e-9
@@ -305,3 +305,36 @@ def test_long_collinear_structure_preserves_earliest_valid_anchor():
         assert zone["line"][1][0] == anchors[-1]*HOUR
         assert zone["span"] == 165
         assert len(zone["clusters"]) == 3
+
+
+def test_normalized_angle_range_15_to_50_both_directions():
+    from math import radians, tan
+    from app.services.trendline_structure import _evaluate, MIN_ANGLE, MAX_ANGLE
+    from itertools import accumulate
+    assert (MIN_ANGLE, MAX_ANGLE) == (15, 50)
+    # Isolate the normalized-angle filter with a constant ATR and precise
+    # synthetic touches, including the TSM diagnostic angle (47.76).
+    for kind in ("HIGH", "LOW"):
+        sign = 1 if kind == "HIGH" else -1
+        for angle, accepted in ((14.9,False),(15.1,True),(45,True),
+                                (47.76,True),(49.99,True),(50.01,False)):
+            slope = -tan(radians(angle))/10
+            bars, edge, opposite, closes = [], [], [], []
+            for i in range(150):
+                level = sign*200+slope*i
+                delta = min(3.0, min(abs(i-j) for j in (20, 100))*.35)
+                e = level-delta
+                op = e-1.0
+                cl = e-.5
+                edge.append(e)
+                opposite.append(op)
+                closes.append(cl)
+                h,l = (e,op) if sign == 1 else (-op,-e)
+                bars.append(Candle(sign*cl,h,l,sign*cl,i*HOUR))
+            atr = [1.0]*len(bars)
+            prefix = [0.0]+list(accumulate(atr))
+            zone = _evaluate(bars,atr,kind,20,100,edge,opposite,closes,prefix)
+            assert (zone is not None) == accepted, (kind,angle,zone)
+            if accepted:
+                assert abs(abs(zone["angle"])-angle) <= .01
+                assert zone["confirmed"]

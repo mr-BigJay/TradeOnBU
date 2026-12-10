@@ -12,6 +12,8 @@ DISPLAY_BARS = 336
 MIN_SPAN = 45
 CLUSTER_GAP = 15
 MIN_SCORE = 70
+MIN_ANGLE = 15
+MAX_ANGLE = 50
 MAX_TOUCH_AGE = 240
 
 
@@ -68,7 +70,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
-    if not 15 <= angle <= 45:
+    if not MIN_ANGLE <= angle <= MAX_ANGLE:
         return None
     width = 0.15*scale
     line = [[bars[a].time_ms, sign*edge[a]], [bars[b].time_ms, sign*edge[b]]]
