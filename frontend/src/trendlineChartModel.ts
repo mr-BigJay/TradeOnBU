@@ -1,0 +1,28 @@
+export type Bar = [number,number,number,number,number];
+export type Pair = [number,number];
+export type Zone = {line:Pair[];half_width:number;atr:number;angle:number;span:number;score:number;kind:"HIGH"|"LOW";confirmed:boolean;clusters:{first:number;last:number;raw:number;reaction_atr:number}[];last_touch:number};
+export type Point = {time:number;price:number};
+export type Breakout = {time:number;first_close:number;side:"LONG"|"SHORT";zone:Zone};
+export type ChartReport = {candles?:Bar[];zones?:{HIGH?:Zone|null;LOW?:Zone|null};position?:{side?:"LONG"|"SHORT";opened:number;entry:number;stop:number;target:number;line?:Pair[];zone?:Zone};setup?:{side?:"LONG"|"SHORT";line:Pair[];zone?:Zone;broken?:number;peak?:number;trough?:number};breakout_probe?:{first_close:number;kind?:"HIGH"|"LOW";zone:Zone};chart_breakouts?:Breakout[]};
+export function validLine(line:Pair[]|undefined):line is Pair[]{
+  return !!line&&line.length===2&&line.every(p=>p.every(Number.isFinite))&&line[0][0]<line[1][0];
+}
+export function project(line:Pair[],t:number){
+  return line[0][1]+(line[1][1]-line[0][1])*(t-line[0][0])/(line[1][0]-line[0][0]);
+}
+export function lineSamples(bars:Bar[],line:Pair[],end=Infinity){
+  return validLine(line)?bars.filter(b=>b[0]>=line[0][0]&&b[0]<=end).map(b=>({time:b[0],price:project(line,b[0])})):[];
+}
+export function measurement(bars:Bar[],a:Point,b:Point){
+  const ai=bars.findIndex(c=>c[0]===a.time),bi=bars.findIndex(c=>c[0]===b.time);
+  if(ai<0||bi<0||!a.price)return null;
+  return {delta:b.price-a.price,pct:(b.price/a.price-1)*100,bars:Math.abs(bi-ai),hours:Math.abs(b.time-a.time)/3600000};
+}
+export function snapPrice(bar:Bar,price:number){
+  return bar.slice(1).reduce((best,p)=>Math.abs(p-price)<Math.abs(best-price)?p:best,bar[1]);
+}
+export function displayedBreakouts(report:ChartReport):Breakout[]{
+  const bars=report.candles??[],last=bars[bars.length-1]?.[0]??0;
+  const list=(report.chart_breakouts??[]).filter(e=>e.time>=last-48*3600000&&e.time<=last&&validLine(e.zone.line));
+  return list;
+}

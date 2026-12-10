@@ -43,3 +43,23 @@ main.app-main.tl-main{max-width:1600px;margin-inline:auto;padding:clamp(10px,2vw
 .tl-measure-result span small{font-size:.7rem;grid-column:auto}
 @media(min-width:901px){.tl-grid:not(.tl-chart-wide){grid-template-columns:minmax(0,var(--tl-market-fr,1.22fr)) minmax(0,var(--tl-chart-fr,1fr))}}
 @media(max-width:900px){.tl-width-control{display:none}}
+
+.tl-chart-switch{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--edge)}
+.tl-chart-switch button,.tl-pro-bottom button{font:inherit;font-size:.75rem;border:1px solid var(--edge);background:#152235;color:var(--muted);padding:7px 10px;border-radius:6px;cursor:pointer}
+.tl-chart-switch button[aria-pressed=true]{color:var(--mint);background:#1b3d42;border-color:#37756e}
+.tl-pro{background:#131722;min-width:0;border-top:1px solid var(--edge)}
+.tl-pro-top,.tl-pro-bottom{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 10px;font-size:.75rem;color:#a1b1c8}
+.tl-pro-top strong{color:#e2e8f0}.tl-pro-ohlc{display:flex;gap:5px;flex-wrap:wrap;color:#2dd4bf;font-size:.72rem}
+.tl-pro-top label{display:flex;align-items:center;gap:5px;margin-inline-start:auto}.tl-pro-top input[type=range]{width:75px;accent-color:#2dd4bf}
+.tl-pro-body{display:flex;min-width:0;border-block:1px solid #303846}
+.tl-pro-toolbar{width:37px;flex:0 0 37px;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:7px;border-right:1px solid #303846;background:#131722}
+.tl-pro-toolbar button{width:31px;height:31px;padding:4px;display:grid;place-items:center;border:1px solid transparent;border-radius:5px;background:transparent;color:#a1b1c8;cursor:pointer}
+.tl-pro-toolbar button:hover,.tl-pro-toolbar button[aria-pressed=true]{background:#26334a;color:#60a5fa;border-color:#354660}
+.tl-pro-toolbar i{width:23px;border-top:1px solid #303846;margin:3px 0}
+.tl-pro-chart{flex:1;min-width:0;position:relative;overflow:hidden}
+.tl-pro-bottom{justify-content:space-between;border-bottom:1px solid #303846}
+.tl-pro-bottom>div{display:flex;gap:2px;flex-wrap:wrap;direction:ltr}
+.tl-pro-bottom button{padding:4px 5px;background:transparent;border-color:transparent}.tl-pro-bottom button:hover{color:#60a5fa}
+.tl-pro-bottom label{display:flex;align-items:center;gap:4px}.tl-pro-bottom input{accent-color:#f59e0b}
+.tl-pro-bottom a{color:#a1b1c8;font-size:.67rem;text-decoration:none}
+.tl-pro-note,.tl-pro-error{padding:8px 12px;font-size:.75rem;color:#a1b1c8}.tl-pro-error{color:#fca5a5;background:#40252b}

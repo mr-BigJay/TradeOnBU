@@ -1,0 +1,25 @@
+import { describe,it,expect } from "vitest";
+import { type Bar, type Zone, type Breakout, lineSamples, measurement, snapPrice, displayedBreakouts, project } from "./trendlineChartModel";
+const H=3600000;
+const bars:Bar[]=[[0,100,103,98,102],[H,102,105,100,104],[4*H,104,108,103,107],[5*H,107,110,106,109]];
+describe("read-only trendline chart geometry",()=>{
+  it("uses elapsed timestamps for line projection across missing sessions",()=>{
+    const line:[[number,number],[number,number]]=[[0,100],[H,101]];
+    expect(lineSamples(bars,line)).toEqual([{time:0,price:100},{time:H,price:101},{time:4*H,price:104},{time:5*H,price:105}]);
+    expect(project(line,4*H)).toBe(104);
+    expect(lineSamples(bars,line,H)).toHaveLength(2);
+  });
+  it("counts actual bars separately from elapsed hours, in either direction",()=>{
+    expect(measurement(bars,{time:0,price:100},{time:4*H,price:110})).toEqual({delta:10,pct:expect.closeTo(10),bars:2,hours:4});
+    expect(measurement(bars,{time:4*H,price:110},{time:0,price:100})?.bars).toBe(2);
+    expect(measurement(bars,{time:2*H,price:100},{time:4*H,price:110})).toBeNull();
+    expect(snapPrice(bars[0],102.8)).toBe(103);
+  });
+  it("shows only recorded breakout events in the last 48 hours",()=>{
+    const zone:Zone={line:[[0,100],[H,99]],half_width:.15,atr:1,angle:-30,span:45,score:80,kind:"HIGH",confirmed:true,clusters:[],last_touch:H};
+    const event:Breakout={time:4*H,first_close:H,side:"LONG",zone};
+    expect(displayedBreakouts({candles:bars,chart_breakouts:[event]})).toEqual([event]);
+    expect(displayedBreakouts({candles:[[60*H,1,1,1,1]],chart_breakouts:[event]})).toEqual([]);
+    expect(displayedBreakouts({candles:bars})).toEqual([]);
+  });
+});
