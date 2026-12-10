@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type CSSProperties } from "react";
 import { apiFetch } from "./api";
+import { TrendlineProChart } from "./TrendlineProChart";
+import type { ChartReport } from "./trendlineChartModel";
 import "./trendline.css";
 
 type Pair = [number, number];
@@ -9,7 +11,7 @@ type Side = "LONG"|"SHORT";
 type Trade = {side?:Side;opened:number; entry:number; stop:number; target:number; exit?:number; net?:number; line?:Pair[];zone?:Zone};
 const stages = {open:"پوزیشن باز", armed:"در انتظار شکست پیوت", pullback:"در انتظار پیوت و اصلاح", line:"ناحیه ساختاری فعال", scanning:"در جست‌وجوی خط", unavailable:"داده در دسترس نیست"};
 type Market = {side?:Side|null;symbol:string;group:string;stage:keyof typeof stages;mark:number|null;series:number[]};
-type Report = {ready:boolean;checked?:number;markets?:Market[];account?:{equity:number;balance:number;reserved:number;free:number;positions:number};candles?:Bar[];position?:Trade;closed?:Trade[];lines?:{HIGH?:Pair[];LOW?:Pair[]};zones?:{HIGH?:Zone|null;LOW?:Zone|null};history_bars?:number;setup?:{side?:Side;line:Pair[];peak?:number;trough?:number;zone?:Zone};cursor?:number};
+type Report = ChartReport & {ready:boolean;checked?:number;markets?:Market[];account?:{equity:number;balance:number;reserved:number;free:number;positions:number};candles?:Bar[];position?:Trade;closed?:Trade[];lines?:{HIGH?:Pair[];LOW?:Pair[]};zones?:{HIGH?:Zone|null;LOW?:Zone|null};history_bars?:number;setup?:{side?:Side;line:Pair[];peak?:number;trough?:number;zone?:Zone};cursor?:number};
 const direction=(s:Side|undefined|null)=>s?<strong dir="ltr" style={{color:s==="SHORT"?"#f0788f":"#45ddba"}}>{s}</strong>:null;
 const num=(n:number|undefined|null)=> n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:7});
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -136,7 +138,7 @@ function CandleChart({report}:{report:Report}){
 }
 export function TrendlinePage(){
   const [symbol,select]=useState("BTCUSDT"),[data,setData]=useState<Report>(),[loaded,setLoaded]=useState(""),[failed,setFailed]=useState(false);
-  const [wide,setWide]=useState(false),[chartShare,setChartShare]=useState(45);
+  const [wide,setWide]=useState(false),[chartShare,setChartShare]=useState(45),[pro,setPro]=useState(false);
   const [kind,setKind]=useState<keyof typeof kinds>("all"),[query,setQuery]=useState(""),[filter,setFilter]=useState("");
   useEffect(()=>{
     let live=true;
@@ -155,7 +157,7 @@ export function TrendlinePage(){
   <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
   <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]} {direction(m.side)}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
   <aside className="tl-panel tl-chart-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span><label className="tl-width-control">عرض چارت <input type="range" min="35" max="75" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
-  {r?<><CandleChart key={symbol} report={r}/><div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
+  {r?<><div className="tl-chart-switch"><button type="button" aria-pressed={!pro} onClick={()=>setPro(false)}>چارت کلاسیک</button><button type="button" aria-pressed={pro} onClick={()=>setPro(true)}>چارت حرفه‌ای · TradingView</button></div>{pro?<TrendlineProChart key={symbol} symbol={symbol} report={r}/>:<CandleChart key={symbol} report={r}/>}<div className="tl-zone-info"><small>Structural V2.3 · {r.history_bars??0} کندل بررسی‌شده</small>
     {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
       <span dir="ltr">{z.score}/100 · {Math.abs(z.angle)}° · {z.span} bars · ±{num(z.half_width)} · {z.clusters.length} clusters</span>
