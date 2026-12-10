@@ -154,7 +154,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
         crosshair:{mode:CrosshairMode.Normal},
         rightPriceScale:{borderColor:"#303846",scaleMargins:{top:.08,bottom:.08}},
         timeScale:{borderColor:"#303846",timeVisible:true,secondsVisible:false,rightOffset:5},
-        localization:{timeFormatter:(t:Time)=>typeof t==="number"?date(t*1000):String(t)},
+        localization:{locale:"en-US",timeFormatter:(t:Time)=>typeof t==="number"?date(t*1000):String(t)},
         handleScroll:true,handleScale:true});
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
