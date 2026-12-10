@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type IPriceLine, type Time, type UTCTimestamp } from "lightweight-charts";
+import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
 export type Bar=[number,number,number,number,number];
 export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[]};
@@ -7,42 +7,67 @@ export const zoneColor=(z:Zone)=>z.kind==="support"?"#2dd4bf":"#f0788f";
 export const num=(n:number|undefined|null)=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:9});
 const utc=(ms:number)=>Math.floor(ms/1000) as UTCTimestamp;
 
-function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean}){
+// Reserve approximately one quarter of the viewport for future zones.
+function showRange(chart:IChartApi,length:number,count:number){
+  if(!length)return;
+  const visible=Math.min(length,count);
+  chart.timeScale().setVisibleLogicalRange({from:length-visible-.5,to:length-1+Math.max(8,visible/3)});
+}
+function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean;bars:Bar[]}){
   let redraw=()=>{};
   const renderer:ISeriesPrimitivePaneRenderer={
     draw(target){
       target.useMediaCoordinateSpace(({context:ctx,mediaSize:size})=>{
-        const {zones,show}=get();if(!show)return;
+        const {zones,show,bars}=get();if(!show||!bars.length)return;
+        const scale=chart.timeScale(),last=scale.timeToCoordinate(utc(bars[bars.length-1][0]));
+        if(last==null)return;
+        const range=scale.getVisibleLogicalRange();
+        const spacing=range?size.width/Math.max(1,range.to-range.from):8;
+        const start=Math.max(0,last+Math.max(12,spacing*.7)),end=size.width-5;
+        if(end-start<8)return;
         ctx.save();
+        const labels:{y:number;text:string;color:string}[]=[];
         for(const z of zones){
-          const high=series.priceToCoordinate(z.high),low=series.priceToCoordinate(z.low),mid=series.priceToCoordinate(z.center);
-          if(high==null||low==null||mid==null)continue;
-          const col=zoneColor(z);
-          ctx.fillStyle=col+"24";ctx.fillRect(0,Math.min(high,low),size.width,Math.max(1,Math.abs(low-high)));
-          ctx.strokeStyle=col;ctx.lineWidth=.8;ctx.setLineDash([3,3]);
-          for(const y of [high,low]){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size.width,y);ctx.stroke();}
-          ctx.setLineDash([]);
-          for(const t of z.touch_times){
-            const x=chart.timeScale().timeToCoordinate(utc(t));
-            if(x==null||x<0||x>size.width)continue;
-            ctx.beginPath();ctx.arc(x,mid,3.5,0,Math.PI*2);ctx.fillStyle=col;ctx.fill();ctx.strokeStyle="#131722";ctx.stroke();
-          }
+          const high=series.priceToCoordinate(z.high),low=series.priceToCoordinate(z.low);
+          if(high==null||low==null)continue;
+          const top=Math.max(0,Math.min(high,low)),bottom=Math.min(size.height,Math.max(high,low));
+          if(bottom<top)continue;
+          const col=zoneColor(z),height=Math.max(1,bottom-top);
+          ctx.fillStyle=col+"38";ctx.fillRect(start,top,end-start,height);
+          ctx.strokeStyle=col+"a0";ctx.lineWidth=.8;
+          ctx.strokeRect(start+.5,top+.5,Math.max(1,end-start-1),Math.max(1,height-1));
+          labels.push({y:(top+bottom)/2,text:(z.kind==="support"?"S":"R")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
+        }
+        // Labels are kept entirely within the forward area and separated
+        // vertically; the colored bands themselves retain their true scale.
+        ctx.font="11px sans-serif";ctx.textAlign="right";ctx.textBaseline="middle";
+        labels.sort((a,b)=>a.y-b.y);
+        let lastLabel=-20;
+        for(const label of labels){
+          const y=Math.max(10,label.y,lastLabel+17);
+          if(y>size.height-9)continue;
+          const maxWidth=end-start-8;
+          if(maxWidth<40)continue;
+          const w=Math.min(maxWidth,ctx.measureText(label.text).width+10);
+          ctx.fillStyle="#131722ed";ctx.fillRect(end-w-3,y-8,w,16);
+          ctx.fillStyle=label.color;ctx.fillText(label.text,end-7,y,Math.max(1,w-8));
+          lastLabel=y;
         }
         ctx.restore();
       });
     }
   };
-  const views=[{renderer:()=>renderer,zOrder:()=>"bottom" as const}];
+  const views=[{renderer:()=>renderer,zOrder:()=>"top" as const}];
   const primitive:ISeriesPrimitive<Time>={paneViews:()=>views,attached:p=>{redraw=p.requestUpdate;},detached:()=>{redraw=()=>{};}};
   return {primitive,refresh:()=>redraw()};
 }
 
 export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;bars:Bar[];zones:Zone[]}){
   const host=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),seriesRef=useRef<ISeriesApi<"Candlestick">|null>(null);
-  const overlayRef=useRef<ReturnType<typeof zoneOverlay>|null>(null),lines=useRef<IPriceLine[]>([]),previous=useRef<Bar[]>([]);
+  const overlayRef=useRef<ReturnType<typeof zoneOverlay>|null>(null),previous=useRef<Bar[]>([]);
   const [height,setHeight]=useState(480),[show,setShow]=useState(true),[hover,setHover]=useState<Bar|null>(null),[error,setError]=useState("");
-  const latest=useRef(bars),overlayState=useRef({zones,show});
-  latest.current=bars;overlayState.current={zones,show};
+  const latest=useRef(bars),overlayState=useRef({zones,show,bars});
+  latest.current=bars;overlayState.current={zones,show,bars};
   useEffect(()=>{
     const el=host.current;if(!el)return;
     let chart:IChartApi|undefined,observer:ResizeObserver|undefined;
@@ -59,7 +84,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
       chart.subscribeCrosshairMove(p=>setHover(typeof p.time==="number"?latest.current.find(b=>b[0]===Number(p.time)*1000)??null:null));
       observer=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight)chart?.resize(el.clientWidth,el.clientHeight);});observer.observe(el);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
-    return()=>{observer?.disconnect();chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;lines.current=[];previous.current=[];};
+    return()=>{observer?.disconnect();chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;previous.current=[];};
   },[frame]);
   useEffect(()=>{
     const chart=chartRef.current,series=seriesRef.current;if(!chart||!series)return;
@@ -68,7 +93,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
       const precision=Math.min(12,Math.max(2,...bars.flatMap(b=>b.slice(1).map(p=>{const [mantissa,exponent]=String(p).toLowerCase().split("e");return Math.max(0,(mantissa.split(".")[1]?.length??0)-Number(exponent??0));}))));
       series.applyOptions({priceFormat:{type:"price",precision,minMove:10**(-precision)}});
       series.setData(bars.map(([t,open,high,low,close])=>({time:utc(t),open,high,low,close})));
-      if(!old.length&&bars.length)chart.timeScale().fitContent();
+      if(!old.length&&bars.length)showRange(chart,bars.length,bars.length);
       else if(range&&old.length&&bars.length){
         const shift=old.findIndex(b=>b[0]===bars[0][0]);
         if(shift>=0){const delta=range.to>=old.length-1?bars.length-old.length:-shift;chart.timeScale().setVisibleLogicalRange({from:range.from+delta,to:range.to+delta});}
@@ -78,17 +103,14 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     }catch(e){setError(e instanceof Error?e.message:String(e));}
   },[bars,frame]);
   useEffect(()=>{
-    const series=seriesRef.current;if(!series)return;
-    lines.current.forEach(p=>series.removePriceLine(p));lines.current=[];
-    if(show)for(const z of zones)lines.current.push(series.createPriceLine({price:z.center,color:zoneColor(z),title:(z.kind==="support"?"S":"R")+" "+z.score,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true}));
     overlayRef.current?.refresh();
-  },[zones,show,frame]);
+  },[zones,show,frame,bars]);
   const current=hover??bars[bars.length-1];
-  const reset=()=>{chartRef.current?.timeScale().fitContent();chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
+  const reset=()=>{if(chartRef.current)showRange(chartRef.current,bars.length,bars.length);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
   return <div className="tl-pro sr-pro">
     {error&&<p className="tl-pro-error" role="alert">خطای نمودار: {error}</p>}
     <div className="tl-pro-top"><strong dir="ltr">{symbol} · {frame.toUpperCase()}</strong><span className="tl-pro-ohlc" dir="ltr">{current&&["O","H","L","C"].map((k,i)=><span key={k}>{k} {num(current[i+1])}</span>)}</span><label>ارتفاع <input type="range" min="300" max="800" step="20" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label></div>
     <div className="sr-chart-wrap" dir="ltr"><div className="tl-pro-chart sr-chart-host" ref={host} style={{height}} aria-label="TradingView Lightweight Charts"/>{!bars.length&&<div className="sr-chart-empty">در انتظار کندل معتبر</div>}</div>
-    <div className="tl-pro-bottom"><div>{[60,120,360,720].map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>chartRef.current?.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-n),to:bars.length+4})}>{n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
+    <div className="tl-pro-bottom"><div>{[60,120,360,720].map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
   </div>;
 }
