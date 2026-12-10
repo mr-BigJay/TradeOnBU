@@ -23,13 +23,17 @@ try {
   await page.getByRole("button",{name:"اندازه‌گیری",exact:true}).click();
   const bounds=await page.locator(".tl-pro-chart").boundingBox();assert(bounds);
   await page.mouse.click(bounds.x+120,bounds.y+140);
+  await page.locator('[data-selection="started"]').waitFor();
   await page.mouse.move(bounds.x+300,bounds.y+200);
   await page.mouse.click(bounds.x+300,bounds.y+200);
+  await page.locator('[data-selection="complete"]').waitFor();
   await page.locator(".tl-measure-result").waitFor();
   const content=await page.locator(".tl-measure-result").innerText();assert(content.includes("فاصله کندلی"));
   await page.getByRole("button",{name:"رسم ترندلاین",exact:true}).click();
   await page.mouse.click(bounds.x+150,bounds.y+150);
+  await page.locator('[data-selection="started"]').waitFor();
   await page.mouse.click(bounds.x+330,bounds.y+200);
+  await page.locator('[data-selection="idle"]').waitFor();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("tradeonbu:tl-draw:TEST")??"[]").length===1);
   await page.getByRole("button",{name:"پاک کردن خطوط دستی و اندازه‌گیری",exact:true}).click();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem("tradeonbu:tl-draw:TEST")??"[]").length===0);
