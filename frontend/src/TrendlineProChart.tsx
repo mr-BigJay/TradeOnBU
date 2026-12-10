@@ -146,7 +146,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   },[drawings,symbol]);
   useEffect(()=>{
     const el=host.current;if(!el)return;
-    let chart:IChartApi|undefined,obs:ResizeObserver|undefined;
+    let chart:IChartApi|undefined,obs:ResizeObserver|undefined,removePointerListeners:(()=>void)|undefined;
     try{
       chart=createChart(el,{width:Math.max(180,el.clientWidth),height:el.clientHeight,
         layout:{background:{type:ColorType.Solid,color:"#131722"},textColor:"#a1b1c8",attributionLogo:true},
@@ -159,7 +159,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
       const overlay=makeOverlay(chart,series,()=>overlayState.current);overlayRef.current=overlay;series.attachPrimitive(overlay.primitive);
-      const pick=(p:MouseEventParams<Time>):Point|null=>{
+      const pick=(p:Pick<MouseEventParams<Time>,"point"|"time">):Point|null=>{
         if(!p.point||typeof p.time!=="number")return null;
         const bar=latest.current.candles?.find(b=>b[0]===Number(p.time)*1000);
         const price=series.coordinateToPrice(p.point.y);
@@ -171,20 +171,46 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
         const s=inputRef.current;
         if(s.start&&!s.end&&(s.mode==="measure"||s.mode==="trend"))setHover(pick(p));
       });
-      chart.subscribeClick(p=>{
-        const s=inputRef.current;if(s.mode==="cursor")return;
-        const a=pick(p);if(!a)return;
+      // Native pointer clicks avoid the chart engine's double-click coalescing.
+      // Keep scroll/drag/axis gestures native; select only stationary pane taps.
+      let down:{id:number;x:number;y:number}|null=null;
+      const onDown=(e:PointerEvent)=>{
+        down=e.isPrimary&&e.button===0?{id:e.pointerId,x:e.clientX,y:e.clientY}:null;
+      };
+      const onUp=(e:PointerEvent)=>{
+        const d=down;down=null;
+        if(!d||d.id!==e.pointerId||Math.hypot(e.clientX-d.x,e.clientY-d.y)>5)return;
+        const s=inputRef.current;if(s.mode==="cursor"||!chart)return;
+        const rect=el.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
+        const scale=chart.timeScale();
+        if(x<0||x>=scale.width()||y<0||y>=el.clientHeight-scale.height())return;
+        const t=scale.coordinateToTime(x);
+        const a=pick({point:{x,y},time:t??undefined});if(!a)return;
         if(s.mode==="horizontal"||s.mode==="vertical"){
           setDrawings(d=>[...d,{mode:s.mode as "horizontal"|"vertical",a,b:a}].slice(-50));return;
         }
-        if(!s.start||s.end){setStart(a);setEnd(null);setHover(a);}
-        else if(s.mode==="trend"){const first=s.start;setDrawings(d=>[...d,{mode:"trend" as const,a:first,b:a}].slice(-50));setStart(null);setHover(null);}
-        else{setEnd(a);setHover(null);}
-      });
+        if(!s.start||s.end){
+          inputRef.current={...s,start:a,end:null};setStart(a);setEnd(null);setHover(a);
+        }else if(s.mode==="trend"){
+          const first=s.start;inputRef.current={...s,start:null,end:null};
+          setDrawings(d=>[...d,{mode:"trend" as const,a:first,b:a}].slice(-50));setStart(null);setHover(null);
+        }else{
+          inputRef.current={...s,end:a};setEnd(a);setHover(null);
+        }
+      };
+      const cancel=()=>{down=null;};
+      el.addEventListener("pointerdown",onDown,true);
+      el.addEventListener("pointerup",onUp,true);
+      el.addEventListener("pointercancel",cancel,true);
+      removePointerListeners=()=>{
+        el.removeEventListener("pointerdown",onDown,true);
+        el.removeEventListener("pointerup",onUp,true);
+        el.removeEventListener("pointercancel",cancel,true);
+      };
       obs=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight)chart?.resize(el.clientWidth,el.clientHeight);});
       obs.observe(el);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
-    return()=>{obs?.disconnect();chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;prices.current=[];previousBars.current=[];};
+    return()=>{removePointerListeners?.();obs?.disconnect();chart?.remove();chartRef.current=null;seriesRef.current=null;overlayRef.current=null;prices.current=[];previousBars.current=[];};
   },[]);
   useEffect(()=>{
     const chart=chartRef.current,series=seriesRef.current;if(!chart||!series)return;
@@ -213,7 +239,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
     }catch(e){setError(e instanceof Error?e.message:String(e));}
   },[report]);
   useEffect(()=>{overlayRef.current?.refresh();},[drawings,start,end,hover,mode,showBroken,showZones]);
-  const choose=(m:Mode)=>{setMode(m);setStart(null);setEnd(null);setHover(null);};
+  const choose=(m:Mode)=>{inputRef.current={...inputRef.current,mode:m,start:null,end:null};setMode(m);setStart(null);setEnd(null);setHover(null);};
   const reset=()=>{chartRef.current?.timeScale().fitContent();chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
   const current=ohlc??bars[bars.length-1];
   return <div className="tl-pro">
@@ -238,7 +264,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
-    {mode!=="cursor"&&<p className="tl-measure-hint">{mode==="horizontal"||mode==="vertical"?"یک نقطه روی چارت انتخاب کنید.":start&&!end?"نقطه دوم را انتخاب کنید.":"نقطه اول را انتخاب کنید."}</p>}
+    {mode!=="cursor"&&<p className="tl-measure-hint" data-selection={end?"complete":start?"started":"idle"}>{mode==="horizontal"||mode==="vertical"?"یک نقطه روی چارت انتخاب کنید.":start&&!end?"نقطه دوم را انتخاب کنید.":"نقطه اول را انتخاب کنید."}</p>}
     {result&&start&&(end??hover)&&<div className="tl-measure-result">
       <span>قیمت A <b dir="ltr">{fmt(start.price)}</b><small>{date(start.time)}</small></span><span>قیمت B <b dir="ltr">{fmt((end??hover)!.price)}</b><small>{date((end??hover)!.time)}</small></span>
       <span>اختلاف قیمت <b dir="ltr">{signed(result.delta)} USDT</b></span><span>درصد <b dir="ltr">{signed(result.pct)}%</b></span>
