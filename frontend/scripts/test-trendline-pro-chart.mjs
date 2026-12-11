@@ -64,11 +64,19 @@ try {
     const currentPage=Number(new URL(route.request().url()).searchParams.get("page"));
     await route.fulfill({json:{symbol:"BTCUSDT",position:{opened:T+40*H,entry:100,side:"SHORT",net:quoteNet,quote_status:quoteNet===null?"unavailable":"live",quote_price:98,quote_at:Date.now()},closed:trades.slice((currentPage-1)*10,currentPage*10),total:35,page:currentPage,pages:4,page_size:10}});
   });
+  const globalRows=[{...trades[0],symbol:"ETHUSDT",status:"open",net:2.1,quote_price:102},...trades.map((t,i)=>({...t,symbol:i%2?"BTCUSDT":"ETHUSDT",status:"closed"}))];
+  await page.route(/\/api\/gui\/trendline\/journal\?/,async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    const rows=globalRows.filter(t=>(params.get("status")==="all"||t.status===params.get("status"))&&t.symbol.includes((params.get("query")??"").toUpperCase())&&(params.get("side")==="all"||t.side===params.get("side")));
+    const pages=Math.max(1,Math.ceil(rows.length/10)),current=Math.min(Number(params.get("page")),pages);
+    await route.fulfill({json:{ready:true,items:rows.slice((current-1)*10,current*10),counts:{all:36,open:1,closed:35},total:rows.length,page:current,pages,page_size:10,checked:Date.now()/1000}});
+  });
   await page.goto("http://127.0.0.1:4178/"+fixture+"?history=1");
-  await page.getByRole("button",{name:"چارت حرفه‌ای · TradingView",exact:true}).click();
-  await page.locator('[data-loaded-bars="720"][data-visible-bars="720"]').waitFor();
-  await page.getByRole("button",{name:"90D",exact:true}).click();
+  await page.locator('[data-loaded-bars="720"][data-visible-bars="120"]').waitFor();
+  assert.equal(await page.getByRole("button",{name:"چارت حرفه‌ای · TradingView",exact:true}).getAttribute("aria-pressed"),"true");
   releaseBackfill();
+  await page.locator('[data-loaded-bars="2160"][data-visible-bars="120"]').waitFor();
+  await page.getByRole("button",{name:"90D",exact:true}).click();
   await page.locator('[data-loaded-bars="2160"][data-visible-bars="2160"]').waitFor();
   assert.equal(requests,8);
   await page.getByRole("button",{name:"30D",exact:true}).click();
@@ -84,16 +92,29 @@ try {
   assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),10);
   quoteNet=-2.45;
   await page.locator(".tl-open-net strong.tl-net-negative").filter({hasText:"-2.45"}).waitFor({timeout:15000});
-  await page.getByRole("button",{name:"بعدی",exact:true}).click();
+  await page.getByRole("navigation",{name:"صفحه‌بندی معاملات",exact:true}).getByRole("button",{name:"بعدی",exact:true}).click();
   await page.getByText("صفحه ۲ از ۴",{exact:true}).waitFor();
   assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),10);
-  await page.getByRole("button",{name:"آخر",exact:true}).click();
+  await page.getByRole("navigation",{name:"صفحه‌بندی معاملات",exact:true}).getByRole("button",{name:"آخر",exact:true}).click();
   await page.getByText("صفحه ۴ از ۴",{exact:true}).waitFor();
   assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),5);
   quoteNet=null;
   await page.locator(".tl-open-net strong").filter({hasText:"—"}).waitFor({timeout:15000});
   assert.deepEqual(errors,[]);
   console.log("PASS: selected-symbol live net refresh, four history pages and quote failure");
+  const journal=page.locator("#trendline-all-trades");
+  await journal.getByRole("table").waitFor();
+  assert.equal(await journal.locator("tbody tr").count(),10);
+  await journal.getByRole("button",{name:"بعدی",exact:true}).click();
+  await journal.getByText("2 / 4 · 36 پوزیشن",{exact:true}).waitFor();
+  await journal.getByRole("button",{name:"آخر",exact:true}).click();
+  await journal.getByText("4 / 4 · 36 پوزیشن",{exact:true}).waitFor();
+  assert.equal(await journal.locator("tbody tr").count(),6);
+  await journal.getByRole("button",{name:"باز 1",exact:true}).click();
+  await journal.getByText("1 / 1 · 1 پوزیشن",{exact:true}).waitFor();
+  assert.equal(await journal.locator("tbody tr").count(),1);
+  assert.deepEqual(errors,[]);
+  console.log("PASS: default five-day view, retained 90-day history, global journal filters and ten-row pagination");
 } finally {
   await browser?.close();await server?.close();await rm(fixture,{force:true});await rm(module,{force:true});
 }
