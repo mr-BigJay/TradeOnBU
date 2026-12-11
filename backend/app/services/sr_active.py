@@ -1,8 +1,8 @@
-"""V1.7 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V1.8 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.7"
+VERSION="1.8"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 
@@ -82,6 +82,63 @@ def origin_candidates(bars,frame="1h"):
             if best:
                 output.append(best)
     return sorted(output,key=lambda z:z["origin"])
+
+
+def external_origins(bars):
+    """Confirmed 1H major swing with meaningful approach and reversal legs.
+
+    A slower structural reversal can qualify without a short-horizon BOS.
+    Use closes for prominence; a wick alone cannot certify a reversal.
+    """
+    tr=local_ranges(bars)
+    swings=pivots(bars,12)
+    output=[]
+    for sign,idx in ((1,3),(-1,2)):
+        for i in swings[sign]:
+            if i<24:
+                continue
+            _,o,h,l,c=bars[i]
+            p=bars[i][idx]
+            atr=max(median(tr[i-24:i]),p*1e-10)
+            width=min(max(.18*atr,abs((min(min(h,max(l,o)),c) if sign==1
+                                       else max(min(h,max(l,o)),c))-p)),.65*atr,.009*p)
+            pad=min(.08*atr,.001*p)
+            lo,hi=(p-pad,p+width) if sign==1 else (p-width,p+pad)
+            if lo<=0 or hi<=lo:
+                continue
+            proximal=hi if sign==1 else lo
+            distal=lo if sign==1 else hi
+            # A large approach leg plus a sustained close-based reversal.
+            # The percent floor prevents tiny quiet-market swings becoming major.
+            threshold=max(3*atr,.012*p)
+            approach=max(sign*(b[4]-proximal) for b in bars[i-24:i])
+            if approach<threshold:
+                continue
+            after=bars[i+1:i+37]
+            progress=[sign*(b[4]-proximal) for b in after]
+            if not progress or max(progress[:8])<.8*atr:
+                continue
+            previous=[j for j in swings[-sign] if i-96<=j<=i-12]
+            structure=bars[previous[-1]][2 if sign==1 else 3] if previous else None
+            for k in range(1,len(after)):
+                leg=after[:k+1]
+                if sign*(leg[-1][4]-distal)<0:
+                    break
+                if min(progress[k-1:k+1])<threshold:
+                    continue
+                path=sum(abs(b[4]-a[4]) for a,b in zip([bars[i]]+leg,leg))
+                efficiency=sign*(leg[-1][4]-c)/max(path,atr*1e-9)
+                bodies=[max(0,sign*(b[4]-min(b[2],max(b[3],b[1]))))/atr for b in leg]
+                if efficiency<.30 or (max(bodies)<.5 and sum(x>=.25 for x in bodies)<2):
+                    continue
+                bos=structure is not None and any(sign*(b[4]-structure)>.10*atr for b in leg)
+                output.append(dict(kind="support" if sign==1 else "resistance",
+                    sign=sign,low=lo,high=hi,origin=i,confirmed=max(i+12,i+k+1),
+                    atr=atr,displacement=progress[k]/atr,efficiency=efficiency,
+                    bos=bool(bos),structural=True,external=True,
+                    prominence=min(approach,progress[k])/atr))
+                break
+    return output
 
 
 def lifecycle(bars,z):
@@ -177,6 +234,15 @@ def detect_active(bars,frame="1h"):
     if not isfinite(atr) or atr<=0 or not isfinite(price) or price<=0:
         raise ValueError("Invalid volatility")
     origins=origin_candidates(bars,frame)
+    if frame=="1h":
+        by_origin={(z["sign"],z["origin"]):z for z in origins}
+        for z in external_origins(bars):
+            old=by_origin.get((z["sign"],z["origin"]))
+            if old:
+                # A confirmed internal BOS remains valid evidence.
+                z["bos"]=z["bos"] or old["bos"]
+            by_origin[(z["sign"],z["origin"])]=z
+        origins=sorted(by_origin.values(),key=lambda z:z["origin"])
     candidates=[]
     for z in origins:
         s,lo,hi=z["sign"],z["low"],z["high"]
@@ -191,7 +257,10 @@ def detect_active(bars,frame="1h"):
         age=len(bars)-1-z["origin"]
         freshness=max(0,20-5*len(retests)-5*life["deep"]-min(8,age/120))
         quality=5 if not retests else min(5,2.5*median(r["reaction"] for r in retests))
-        score=round(min(25,7*z["displacement"])+(25 if z["bos"] else 0)+freshness+
+        # Major swing evidence substitutes for short-horizon BOS only when
+        # independently verified by both legs. Never fabricate a BOS flag.
+        evidence=25 if z["bos"] else min(25,5*z.get("prominence",0))
+        score=round(min(25,7*z["displacement"])+evidence+freshness+
                     min(15,15*z["efficiency"])+(10 if z["structural"] else 5)+quality)
         score=min(92,score)
         if score<58:
@@ -202,12 +271,14 @@ def detect_active(bars,frame="1h"):
             touches=len(times),flip=flip,reaction=round(z["displacement"],2),
             first=times[0],last=times[-1],touch_times=times,distance=round(distance,3),
             tier="major" if z["structural"] else "minor",structural=z["structural"],
+            structure_type="external" if z.get("external") else "internal",
+            prominence_atr=round(z["prominence"],2) if z.get("external") else None,
             state=life["state"],retests=len(retests),max_penetration=round(max((r["depth"] for r in retests),default=0),3),
             bos=z["bos"],displacement_atr=round(z["displacement"],2),confirmed_at=bars[z["confirmed"]][0]))
-    return select_zones(candidates,price,atr,frame)
+    return select_zones(candidates,price,atr,frame,bars[-1][0])
 
 
-def select_hourly(chosen,price,atr):
+def select_hourly(chosen,price,atr,now=None):
     """Keep local actionable zones distinct from distant structural context."""
     limit=max(6*atr,.08*price)
     close_limit=min(limit,max(2*atr,.02*price))
@@ -222,7 +293,15 @@ def select_hourly(chosen,price,atr):
     nearest=ordered[0]
     eligible=[z for z in ordered if gap(z)<=limit and
               (z["state"]!="Mitigated" or (z is nearest and gap(z)<=close_limit))]
+    # Recent confirmed wave extremes have an independent display budget.
+    # This is deliberately wider than the internal 8% relevance window.
+    external_limit=max(12*atr,.15*price)
+    major=[z for z in ordered if z.get("structure_type")=="external"
+           and gap(z)<=external_limit and z["state"] in ("Fresh","Tested")
+           and (now is None or 0<=now-z["first"]<=14*86400000)]
     result=[]
+    near=None
+    separation=max(min(atr,.015*price),.004*price)
     if eligible:
         first=eligible[0]
         # Prefer fresher evidence only among comparably close zones; do not
@@ -231,7 +310,15 @@ def select_hourly(chosen,price,atr):
         near=min((z for z in eligible if gap(z)<=gap(first)+tolerance),
                  key=lambda z:(state_rank(z),gap(z),-z["score"],-z["first"]))
         result.append(tagged(near,"local","near"))
-        separation=max(min(atr,.015*price),.004*price)
+    # Reserve the second slot for the nearest confirmed external swing.
+    # If the near zone itself is external, it already fills that role.
+    if not near or near.get("structure_type")!="external":
+        main=[z for z in major if near is None or
+              (z is not near and max(z["low"]-near["high"],near["low"]-z["high"],0)>=separation)]
+        if main:
+            chosen_main=min(main,key=lambda z:(gap(z),state_rank(z),-z["first"],-z["score"]))
+            result.append(tagged(chosen_main,"local","external"))
+    if near and len(result)<2:
         deeper=[z for z in eligible if z is not near and gap(z)>gap(near)
                 and z["state"] in ("Fresh","Tested") and z["bos"] and z["score"]>=70
                 and max(z["low"]-near["high"],near["low"]-z["high"],0)>=separation]
@@ -241,14 +328,15 @@ def select_hourly(chosen,price,atr):
     # At most one context zone per side, only if a slot remains. Never force
     # a second local level, and never disguise weak evidence as actionable.
     if len(result)<2:
-        remote=[z for z in ordered if gap(z)>limit and z["state"] in ("Fresh","Tested")]
+        remote=[z for z in ordered if gap(z)>limit and z["state"] in ("Fresh","Tested")
+                and not any(v["first"]==z["first"] and v["center"]==z["center"] for v in result)]
         if remote:
             context=max(remote,key=lambda z:(z["structural"],z["score"],-gap(z),-state_rank(z)))
             result.append(tagged(context,"context","distance"))
     return result
 
 
-def select_zones(candidates,price,atr,frame):
+def select_zones(candidates,price,atr,frame,now=None):
     result=[]
     for kind in ("support","resistance"):
         chosen=[]
@@ -261,7 +349,9 @@ def select_zones(candidates,price,atr,frame):
                 close_limit=min(limit,max(2*atr,.02*price))
                 local=gap<=limit and (v["state"]!="Mitigated" or gap<=close_limit)
                 state={"Fresh":0,"Tested":1,"Mitigated":2}.get(v["state"],3)
-                return (not local,state,-v["score"],gap,-v["first"])
+                external=(v.get("structure_type")=="external" and v["state"] in ("Fresh","Tested")
+                          and gap<=max(12*atr,.15*price) and (now is None or 0<=now-v["first"]<=14*86400000))
+                return (not (local or external),not external,state,-v["score"],gap,-v["first"])
             return (-v["score"],-v["first"],v["distance"])
         for z in sorted((v for v in candidates if v["kind"]==kind),key=representative):
             if any(max(z["low"]-a["high"],a["low"]-z["high"],0)
@@ -271,7 +361,7 @@ def select_zones(candidates,price,atr,frame):
         if not chosen:
             continue
         if frame=="1h":
-            result.extend(select_hourly(chosen,price,atr))
+            result.extend(select_hourly(chosen,price,atr,now))
             continue
         near=min(chosen,key=lambda v:(v["distance"],-v["score"]))
         result.append(near)
