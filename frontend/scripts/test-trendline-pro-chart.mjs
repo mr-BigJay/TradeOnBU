@@ -58,6 +58,12 @@ try {
       await route.fulfill({json:{ready:true,checked:Date.now()/1000,history_bars:720,candles:full.slice(-720),markets:[{symbol:"BTCUSDT",group:"crypto",stage:"scanning",mark:121,series:[120,121]}],account:{equity:1000,free:1000,reserved:0,positions:0,balance:1000},zones:{HIGH:null,LOW:null},closed:[]}});
     }
   });
+  let quoteNet=1.23;
+  const trades=Array.from({length:35},(_,i)=>({opened:T+(35-i)*H,ended:T+(36-i)*H,entry:100,exit:101,net:i%2?-.5:1.2,side:"LONG",reason:"TP"}));
+  await page.route(/\/api\/gui\/trendline\/trades\?/,async route=>{
+    const currentPage=Number(new URL(route.request().url()).searchParams.get("page"));
+    await route.fulfill({json:{symbol:"BTCUSDT",position:{opened:T+40*H,entry:100,side:"SHORT",net:quoteNet,quote_status:quoteNet===null?"unavailable":"live",quote_price:98,quote_at:Date.now()},closed:trades.slice((currentPage-1)*10,currentPage*10),total:35,page:currentPage,pages:4,page_size:10}});
+  });
   await page.goto("http://127.0.0.1:4178/"+fixture+"?history=1");
   await page.getByRole("button",{name:"چارت حرفه‌ای · TradingView",exact:true}).click();
   await page.locator('[data-loaded-bars="720"][data-visible-bars="720"]').waitFor();
@@ -74,6 +80,20 @@ try {
   assert.equal(await page.locator(".tl-pro-error").count(),0);
   assert.deepEqual(errors,[]);
   console.log("PASS: 720-to-2160 progressive backfill, 90D and 30D ranges, narrow/wide chart");
+  await page.locator(".tl-open-net strong").filter({hasText:"+1.23"}).waitFor();
+  assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),10);
+  quoteNet=-2.45;
+  await page.locator(".tl-open-net strong.tl-net-negative").filter({hasText:"-2.45"}).waitFor({timeout:15000});
+  await page.getByRole("button",{name:"بعدی",exact:true}).click();
+  await page.getByText("صفحه ۲ از ۴",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),10);
+  await page.getByRole("button",{name:"آخر",exact:true}).click();
+  await page.getByText("صفحه ۴ از ۴",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("table",{name:"سابقه معاملات"}).locator("tbody tr").count(),5);
+  quoteNet=null;
+  await page.locator(".tl-open-net strong").filter({hasText:"—"}).waitFor({timeout:15000});
+  assert.deepEqual(errors,[]);
+  console.log("PASS: selected-symbol live net refresh, four history pages and quote failure");
 } finally {
   await browser?.close();await server?.close();await rm(fixture,{force:true});await rm(module,{force:true});
 }
