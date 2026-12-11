@@ -100,8 +100,9 @@ def external_origins(bars):
             _,o,h,l,c=bars[i]
             p=bars[i][idx]
             atr=max(median(tr[i-24:i]),p*1e-10)
-            width=min(max(.18*atr,abs((min(min(h,max(l,o)),c) if sign==1
-                                       else max(min(h,max(l,o)),c))-p)),.65*atr,.009*p)
+            body=min(h,max(l,o))
+            edge=min(body,c) if sign==1 else max(body,c)
+            width=min(max(.18*atr,abs(edge-p)),.65*atr,.009*p)
             pad=min(.08*atr,.001*p)
             lo,hi=(p-pad,p+width) if sign==1 else (p-width,p+pad)
             if lo<=0 or hi<=lo:
@@ -122,7 +123,7 @@ def external_origins(bars):
             structure=bars[previous[-1]][2 if sign==1 else 3] if previous else None
             for k in range(1,len(after)):
                 leg=after[:k+1]
-                if sign*(leg[-1][4]-distal)<0:
+                if any(sign*(b[4]-distal)<0 for b in leg):
                     break
                 if min(progress[k-1:k+1])<threshold:
                     continue
