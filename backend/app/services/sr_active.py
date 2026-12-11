@@ -1,0 +1,227 @@
+"""V1.6 active supply/demand zones; closed candles, symmetric roles, no orders."""
+from math import isfinite
+from statistics import median
+
+VERSION="1.6"
+HORIZON={"1h":10,"4h":8,"1d":6}
+
+
+def local_ranges(bars):
+    return [max(b[2]-b[3],abs(b[2]-a[4]),abs(b[3]-a[4]))
+            for a,b in zip(bars,bars[1:])]
+
+
+def pivots(bars,radius=4):
+    result={1:[],-1:[]}
+    for i in range(radius,len(bars)-radius):
+        for sign,idx in ((1,3),(-1,2)):
+            values=[sign*b[idx] for b in bars[i-radius:i+radius+1]]
+            if values.index(min(values))==radius:
+                result[sign].append(i)
+    return result
+
+
+def origin_candidates(bars,frame="1h"):
+    """An actual pivot followed promptly by directional displacement."""
+    tr=local_ranges(bars)
+    swing=pivots(bars)
+    horizon=HORIZON[frame]
+    output=[]
+    for sign,idx in ((1,3),(-1,2)):
+        for i in swing[sign]:
+            if i<24 or i+horizon>=len(bars):
+                continue
+            t,o,h,l,c=bars[i]
+            p=bars[i][idx]
+            atr=max(median(tr[i-24:i]),p*1e-10)
+            # Width follows the real pivot wick/body, with a volatility cap.
+            body=min(h,max(l,o))
+            edge=min(body,c) if sign==1 else max(body,c)
+            width=min(max(.18*atr,abs(edge-p)),.65*atr,.009*p)
+            pad=min(.08*atr,.001*p)
+            lo,hi=(p-pad,p+width) if sign==1 else (p-width,p+pad)
+            if lo<=0 or hi<=lo:
+                continue
+            proximal=hi if sign==1 else lo
+            after=bars[i+1:i+horizon+1]
+            progress=[sign*(b[4]-proximal)/atr for b in after]
+            # Require direct departure in the first three bars; a later
+            # unrelated selloff/rally cannot retroactively qualify the pivot.
+            if max(progress[:3])<.7:
+                continue
+            previous=[j for j in swing[-sign] if i-72<=j<=i-4
+                      and sign*(bars[j][2 if sign==1 else 3]-p)>=.8*atr]
+            structure=bars[previous[-1]][2 if sign==1 else 3] if previous else None
+            best=None
+            for k in range(2,horizon):
+                if min(progress[k-1:k+1])<1.0 or progress[k]<1.5:
+                    continue
+                leg=after[:k+1]
+                if any(sign*(b[4]-(lo if sign==1 else hi))<0 for b in leg):
+                    break
+                bodies=[max(0,sign*(b[4]-min(b[2],max(b[3],b[1]))))/atr for b in leg]
+                if max(bodies)<.65 and sum(x>=.35 for x in bodies)<2:
+                    continue
+                path=sum(abs(b[4]-a[4]) for a,b in zip([bars[i]]+leg,leg))
+                efficiency=sign*(leg[-1][4]-c)/max(path,atr*1e-9)
+                if efficiency<.52:
+                    continue
+                bos=structure is not None and any(sign*(b[4]-structure)>.10*atr for b in leg)
+                if not bos and progress[k]<2.4:
+                    continue
+                major=(bos and i>=12 and i+12<len(bars) and
+                       sign*p==min(sign*b[idx] for b in bars[i-12:i+13]))
+                best=dict(kind="support" if sign==1 else "resistance",sign=sign,
+                          low=lo,high=hi,origin=i,confirmed=i+k+1,atr=atr,
+                          displacement=progress[k],efficiency=efficiency,bos=bool(bos),
+                          structural=bool(major))
+                # Earliest qualifying departure is the origin evidence.
+                # Continue briefly to obtain BOS if not yet confirmed.
+                if bos:
+                    break
+            if best:
+                output.append(best)
+    return sorted(output,key=lambda z:z["origin"])
+
+
+def lifecycle(bars,z):
+    """Count retest episodes, not candles; invalidate and never resurrect."""
+    s,lo,hi,atr=z["sign"],z["low"],z["high"],z["atr"]
+    distal=lo if s==1 else hi
+    proximal=hi if s==1 else lo
+    start=z["origin"]+1
+    # Invalidation is checked from origin, including departure candles.
+    outside=0
+    for b in bars[start:]:
+        beyond=-s*(b[4]-distal)
+        outside=outside+1 if beyond>0 else 0
+        if outside>=2 or beyond>.35*atr:
+            return dict(state="Invalidated",retests=[],deep=0,weak=0)
+    # First clean departure. Later return episodes must leave the band
+    # for two candles before another touch can be counted.
+    away=False
+    clean=0
+    active=None
+    retests=[]
+    for i in range(start,len(bars)):
+        b=bars[i]
+        overlap=b[2]>=lo and b[3]<=hi
+        clear=(b[3]>hi if s==1 else b[2]<lo)
+        if not away:
+            if clear and s*(b[4]-proximal)>=.3*atr:
+                away=True
+            continue
+        if overlap:
+            penetration=(hi-b[3])/(hi-lo) if s==1 else (b[2]-lo)/(hi-lo)
+            penetration=max(0,min(1,penetration))
+            if active is None:
+                active=dict(first=i,last=i,depth=penetration)
+            else:
+                active["last"]=i
+                active["depth"]=max(active["depth"],penetration)
+            clean=0
+        elif active is not None:
+            clean=clean+1 if clear else 0
+            if clean>=2:
+                retests.append(active)
+                active=None
+                clean=0
+    if active is not None:
+        retests.append(active)
+    deep=0
+    weak=0
+    pending=False
+    for j,r in enumerate(retests):
+        deep+=r["depth"]>=.7
+        # Do not credit a later unrelated wave to the retest.
+        stop=min(len(bars),r["last"]+5,retests[j+1]["first"] if j+1<len(retests) else len(bars))
+        after=bars[r["last"]+1:stop]
+        reaction=max((s*(b[4]-proximal)/atr for b in after),default=0)
+        r["reaction"]=round(max(0,reaction),3)
+        r["pending"]=len(after)<4 and reaction<.8 and j==len(retests)-1
+        pending|=r["pending"]
+        weak+=reaction<.8 and not r["pending"]
+    if len(retests)>=3 or deep>=2 or weak>=2:
+        state="Consumed"
+    elif weak or (deep and pending):
+        state="Weak"
+    elif deep:
+        state="Mitigated"
+    elif retests:
+        state="Tested"
+    else:
+        state="Fresh"
+    return dict(state=state,retests=retests,deep=deep,weak=weak)
+
+
+def is_flip(bars,z,origins):
+    """Require a previously qualified opposite origin, break, then new retest."""
+    for old in reversed(origins):
+        if old["confirmed"]>=z["origin"] or old["sign"]==z["sign"]:
+            continue
+        if min(old["high"],z["high"])<max(old["low"],z["low"]):
+            continue
+        edge=old["high"] if z["sign"]==1 else old["low"]
+        # An actual close beyond the old opposite zone before the new pivot.
+        if any(z["sign"]*(b[4]-edge)>.1*old["atr"]
+               for b in bars[old["confirmed"]+1:z["origin"]]):
+            return True
+    return False
+
+
+def detect_active(bars,frame="1h"):
+    if len(bars)<90:
+        raise ValueError("Insufficient closed candles")
+    price=bars[-1][4]
+    atr=median(local_ranges(bars)[-80:])
+    if not isfinite(atr) or atr<=0 or not isfinite(price) or price<=0:
+        raise ValueError("Invalid volatility")
+    origins=origin_candidates(bars,frame)
+    candidates=[]
+    for z in origins:
+        s,lo,hi=z["sign"],z["low"],z["high"]
+        center=(lo+hi)/2
+        if s*(price-center)<0:
+            continue
+        life=lifecycle(bars,z)
+        if life["state"] in ("Invalidated","Consumed","Weak"):
+            continue
+        retests=life["retests"]
+        flip=is_flip(bars,z,origins)
+        age=len(bars)-1-z["origin"]
+        freshness=max(0,20-5*len(retests)-5*life["deep"]-min(8,age/120))
+        quality=5 if not retests else min(5,2.5*median(r["reaction"] for r in retests))
+        score=round(min(25,7*z["displacement"])+(25 if z["bos"] else 0)+freshness+
+                    min(15,15*z["efficiency"])+(10 if z["structural"] else 5)+quality)
+        score=min(92,score)
+        if score<58:
+            continue
+        distance=0 if lo<=price<=hi else min(abs(price-lo),abs(price-hi))/price*100
+        times=[bars[z["origin"]][0]]+[bars[r["first"]][0] for r in retests]
+        candidates.append(dict(kind=z["kind"],low=lo,high=hi,center=center,score=score,
+            touches=len(times),flip=flip,reaction=round(z["displacement"],2),
+            first=times[0],last=times[-1],touch_times=times,distance=round(distance,3),
+            tier="major" if z["structural"] else "minor",structural=z["structural"],
+            state=life["state"],retests=len(retests),max_penetration=round(max((r["depth"] for r in retests),default=0),3),
+            bos=z["bos"],displacement_atr=round(z["displacement"],2),confirmed_at=bars[z["confirmed"]][0]))
+    result=[]
+    for kind in ("support","resistance"):
+        chosen=[]
+        # Nearby separate waves must not be unioned into a wide consumed
+        # zone. Keep the highest-quality active origin as representative.
+        for z in sorted((v for v in candidates if v["kind"]==kind),
+                        key=lambda v:(-v["score"],-v["first"],v["distance"])):
+            if any(max(z["low"]-a["high"],a["low"]-z["high"],0)
+                   <=min(.45*atr,.006*z["center"]) for a in chosen):
+                continue
+            chosen.append(z)
+        if not chosen:
+            continue
+        near=min(chosen,key=lambda v:(v["distance"],-v["score"]))
+        result.append(near)
+        separated=[v for v in chosen if v is not near and
+                   max(v["low"]-near["high"],near["low"]-v["high"],0)
+                   >=max(min(atr,.015*price),.004*price)]
+        if separated:
+            result.append(max(separated,key=lambda v:(v["structural"],v["score"],-v["distance"])))
+    return result
