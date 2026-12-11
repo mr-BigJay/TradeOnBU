@@ -6,7 +6,7 @@ import { apiFetch } from "./api";
 import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
 
 export type Bar=[number,number,number,number,number];
-export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[]};
+export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[];tier?:string;state?:string;retests?:number;bos?:boolean;displacement_atr?:number;max_penetration?:number};
 export const zoneColor=(z:Zone)=>z.kind==="support"?"#2dd4bf":"#f0788f";
 export const num=(n:number|undefined|null)=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:9});
 const utc=(ms:number)=>Math.floor(ms/1000) as UTCTimestamp;
@@ -126,7 +126,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
         layout:{background:{type:ColorType.Solid,color:"#131722"},textColor:"#a1b1c8",attributionLogo:true},
         grid:{vertLines:{color:"#242936"},horzLines:{color:"#242936"}},
         crosshair:{mode:CrosshairMode.Normal},rightPriceScale:{borderColor:"#303846",scaleMargins:{top:.08,bottom:.08}},
-        timeScale:{borderColor:"#303846",timeVisible:frame!=="1d",secondsVisible:false,rightOffset:5},
+        timeScale:{borderColor:"#303846",timeVisible:frame!=="1d",secondsVisible:false,rightOffset:5,minBarSpacing:.1},
         localization:{locale:"en-US"},handleScroll:true,handleScale:true});
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
@@ -169,6 +169,6 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     </div>}
     {!supported&&symbol&&<div className="sr-heat-controls"><small>هیت‌مپ فعلاً فقط برای BTCUSDT داده دارد.</small></div>}
     <div className="sr-chart-wrap" dir="ltr"><div className="tl-pro-chart sr-chart-host" ref={host} style={{height}} aria-label="TradingView Lightweight Charts"/>{!bars.length&&<div className="sr-chart-empty">در انتظار کندل معتبر</div>}</div>
-    <div className="tl-pro-bottom"><div>{[60,120,360,720].map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
+    <div className="tl-pro-bottom"><div>{(frame==="1h"?[60,120,360,720,2160]:[60,120,360,720]).map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n===2160?"90D":n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
   </div>;
 }
