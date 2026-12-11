@@ -254,8 +254,16 @@ def select_zones(candidates,price,atr,frame):
         chosen=[]
         # Nearby separate waves must not be unioned into a wide consumed
         # zone. Keep the highest-quality active origin as representative.
-        for z in sorted((v for v in candidates if v["kind"]==kind),
-                        key=lambda v:(-v["score"],-v["first"],v["distance"])):
+        def representative(v):
+            if frame=="1h":
+                gap=max(v["low"]-price,price-v["high"],0)
+                limit=max(6*atr,.08*price)
+                close_limit=min(limit,max(2*atr,.02*price))
+                local=gap<=limit and (v["state"]!="Mitigated" or gap<=close_limit)
+                state={"Fresh":0,"Tested":1,"Mitigated":2}.get(v["state"],3)
+                return (not local,state,-v["score"],gap,-v["first"])
+            return (-v["score"],-v["first"],v["distance"])
+        for z in sorted((v for v in candidates if v["kind"]==kind),key=representative):
             if any(max(z["low"]-a["high"],a["low"]-z["high"],0)
                    <=min(.45*atr,.006*z["center"]) for a in chosen):
                 continue
