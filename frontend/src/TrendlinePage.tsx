@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type CS
 import { apiFetch } from "./api";
 import { TrendlineProChart } from "./TrendlineProChart";
 import { TrendlineTradeHistory } from "./TrendlineTradeHistory";
+import { TrendlineGlobalJournal } from "./TrendlineGlobalJournal";
 import { mergeChartCandles, CHART_HISTORY_BARS, type ChartReport } from "./trendlineChartModel";
 import "./trendline.css";
 
@@ -29,7 +30,7 @@ function CandleChart({report}:{report:Report}){
   const host=useRef<HTMLDivElement>(null), svg=useRef<SVGSVGElement>(null);
   const clipId=useId();
   const [width,setWidth]=useState(560),[height,setHeight]=useState(340);
-  const [count,setCount]=useState(336),[back,setBack]=useState(0);
+  const [count,setCount]=useState(120),[back,setBack]=useState(0);
   const [measuring,setMeasuring]=useState(false),[snap,setSnap]=useState(true);
   const [startPoint,setStartPoint]=useState<MeasurePoint|null>(null),[endPoint,setEndPoint]=useState<MeasurePoint|null>(null),[hover,setHover]=useState<MeasurePoint|null>(null);
   useEffect(()=>{
@@ -40,7 +41,7 @@ function CandleChart({report}:{report:Report}){
   const n=bars.length,shown=Math.min(n,Math.max(1,count)),maxBack=Math.max(0,n-shown),offset=Math.min(back,maxBack);
   const base=n-shown-offset,visible=bars.slice(base,base+shown);
   const zoom=(factor:number)=>{setCount(Math.min(n,Math.max(Math.min(20,n),Math.round(shown*factor))));};
-  const reset=()=>{setCount(n||336);setBack(0);setHeight(340);setStartPoint(null);setEndPoint(null);setHover(null);setMeasuring(false);};
+  const reset=()=>{setCount(Math.min(n||120,120));setBack(0);setHeight(340);setStartPoint(null);setEndPoint(null);setHover(null);setMeasuring(false);};
   const clear=()=>{setStartPoint(null);setEndPoint(null);setHover(null);};
   const first=visible[0]?.[0]??0,last=visible[visible.length-1]?.[0]??0;
   const line=report.position?.line||report.setup?.line;
@@ -174,7 +175,7 @@ export function TrendlinePage(){
     void backfill();
     return()=>{live=false;};
   },[symbol,baseReady]);
-  const [wide,setWide]=useState(false),[chartShare,setChartShare]=useState(45),[pro,setPro]=useState(false);
+  const [wide,setWide]=useState(false),[chartShare,setChartShare]=useState(45),[pro,setPro]=useState(true);
   const [kind,setKind]=useState<keyof typeof kinds>("all"),[query,setQuery]=useState(""),[filter,setFilter]=useState("");
   useEffect(()=>{
     let live=true;
@@ -202,5 +203,5 @@ export function TrendlinePage(){
     {!r.zones?.LOW&&!r.zones?.HIGH&&<small>ناحیه معتبر ساختاری پیدا نشد.</small>}
     </div></>:<p className="tl-empty">در حال دریافت چارت</p>}
   <div className="tl-levels">{[[r?.setup?.side==="SHORT"?"کف ورود":"سطح ورود",r?.setup?.trough??r?.setup?.peak??r?.position?.entry],["حد ضرر",r?.position?.stop],["هدف",r?.position?.target]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{num(v as number|undefined)}</b></div>)}</div>
-  <TrendlineTradeHistory key={symbol} symbol={symbol}/></aside></div></section>;
+  <TrendlineTradeHistory key={symbol} symbol={symbol}/></aside></div><TrendlineGlobalJournal onSelect={select}/></section>;
 }
