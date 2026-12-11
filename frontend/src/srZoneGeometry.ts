@@ -22,3 +22,18 @@ export function zoneSpan(originX:number|null,lastX:number|null,paneWidth:number,
   const future=Math.max(start,Math.min(end,lastX+Math.max(1,spacing*.5)));
   return {start,future,end};
 }
+
+// Price relevance is based on actual candles in the visible time window,
+// never on future whitespace or the full loaded history.
+export function visiblePriceBounds(bars:readonly Bar[],range:{from:number;to:number}|null){
+  if(!range||!bars.length)return null;
+  const first=Math.max(0,Math.ceil(range.from)),last=Math.min(bars.length-1,Math.floor(range.to));
+  if(first>last)return null;
+  let low=Infinity,high=-Infinity;
+  for(let i=first;i<=last;i++){low=Math.min(low,bars[i][3]);high=Math.max(high,bars[i][2]);}
+  const pad=Math.max((high-low)*.05,Math.abs((high+low)/2)*.001);
+  return {low:low-pad,high:high+pad};
+}
+export function hourlyZoneVisible(zone:{low:number;high:number;display_scope?:string},bounds:{low:number;high:number}|null,showContext=false){
+  return (showContext||zone.display_scope!=="context")&&!!bounds&&zone.high>=bounds.low&&zone.low<=bounds.high;
+}
