@@ -21,7 +21,7 @@ def snapshot(symbol: str="", frame: str=Query("1h",pattern="^(1h|4h|1d)$")):
     selected=symbol or (rows[0]["symbol"] if rows else "")
     detail=report["results"].get(selected,{}).get(frame,{})
     return {"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
-            "ranking":report["ranking"],"progress":report.get("progress"),"markets":rows,"symbol":selected,"detail":detail}
+            "model_version":report.get("model_version"),"ranking":report["ranking"],"progress":report.get("progress"),"markets":rows,"symbol":selected,"detail":detail}
 
 
 @router.get("/api/gui/sr/heatmap")

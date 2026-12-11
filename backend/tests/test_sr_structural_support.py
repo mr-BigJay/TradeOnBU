@@ -1,6 +1,6 @@
 import unittest
 from app.services.sr_support import structural_candidates, select_supports
-from app.services.sr_structure import detect
+from app.services.sr_structure import detect_legacy as detect
 
 
 class StructuralSupportTests(unittest.TestCase):

@@ -6,12 +6,13 @@ import time
 from pathlib import Path
 import httpx
 from app.services.sr_structure import detect
+from app.services.sr_active import VERSION
 from app.domain.candles import Candle
 from app.domain.candle_quality import acceptable_prices, price_shape
 
 BOOK=Path(os.getenv("DATA_DIR","data"))/"sr-live"/"snapshot.json"
 BASE="https://fapi.bitunix.com/api/v1/futures/market/"
-FRAMES={"1h":(3600000,720),"4h":(14400000,720),"1d":(86400000,365)}
+FRAMES={"1h":(3600000,2160),"4h":(14400000,720),"1d":(86400000,365)}
 STABLE=set("USDT USDC DAI FDUSD USDE USDS USD1 TUSD PYUSD USDP BUSD USDD RLUSD GUSD USTC EURC".split())
 # Known equity contracts from the project; public pair metadata has no
 # documented asset class. Unknown symbols are not asserted to be crypto.
@@ -60,8 +61,11 @@ def history(client,symbol,frame,now):
     end=now//step*step
     key=(symbol,frame)
     old=CACHE.get(key,[])
+    cutoff=end-cap*step if frame=="1h" else None
+    def visible(rows):
+        return [[b.time_ms,b.open,b.high,b.low,b.close] for b in rows[-cap:] if cutoff is None or b.time_ms>=cutoff]
     if old and old[-1].time_ms==end-step:
-        return [[b.time_ms,b.open,b.high,b.low,b.close] for b in old[-cap:]]
+        return visible(old[1:])
     merged={b.time_ms:b for b in old}
     cursor=end
     # Keep one predecessor beyond the displayed window, including across pages.
@@ -87,7 +91,7 @@ def history(client,symbol,frame,now):
         if not acceptable_prices(b,raw[i-1],step):
             raise ValueError(f"Invalid OHLC at {b.time_ms}: O={b.open} H={b.high} L={b.low} C={b.close}")
     bars=raw[1:]
-    if len(bars)<90: raise ValueError("Insufficient history")
+    if len(visible(bars))<90: raise ValueError("Insufficient history")
     stock=symbol.endswith("USDT") and symbol[:-4] in STOCKS
     if not stock:
         if end-step!=bars[-1].time_ms: raise ValueError("Latest closed candle unavailable")
@@ -96,12 +100,13 @@ def history(client,symbol,frame,now):
     # Equities may have calendar/session gaps; do not fabricate missing bars.
     # Preserve raw high/low and carried open, as in the trendline ingestion.
     CACHE[key]=raw
-    return [[b.time_ms,b.open,b.high,b.low,b.close] for b in bars]
+    return visible(bars)
 
 def save(report):
     BOOK.parent.mkdir(parents=True,exist_ok=True)
     tmp=BOOK.with_suffix(".tmp")
-    tmp.write_text(json.dumps(report,allow_nan=False))
+    with tmp.open("w") as handle:
+        json.dump(report,handle,allow_nan=False,separators=(",",":"))
     tmp.replace(BOOK)
 
 def scan(client):
@@ -116,10 +121,12 @@ def scan(client):
     if BOOK.exists():
         try: previous=json.loads(BOOK.read_text())
         except (OSError,ValueError): pass
+    if previous.get("model_version")!=VERSION:
+        previous={}
     results={m["symbol"]:dict(previous.get("results",{}).get(m["symbol"],{})) for m in markets}
     total=len(markets)*len(FRAMES)
     completed=0
-    report=dict(checked=previous.get("checked",0),ranked_at=now//1000,markets=markets,results=results,
+    report=dict(model_version=VERSION,checked=previous.get("checked",0),ranked_at=now//1000,markets=markets,results=results,
                 ranking="24h quote turnover; separate top 30 non-stock and top 30 known equities",
                 progress=dict(done=0,total=total,scanning=True))
     save(report)
@@ -128,7 +135,7 @@ def scan(client):
         for tf in FRAMES:
             try:
                 bars=history(client,s,tf,now)
-                results[s][tf]={"candles":bars,"zones":detect(bars),"last_closed":bars[-1][0]+FRAMES[tf][0]}
+                results[s][tf]={"candles":bars,"zones":detect(bars,tf),"last_closed":bars[-1][0]+FRAMES[tf][0]}
             except Exception as exc:
                 CACHE.pop((s,tf),None)
                 results[s][tf]={"error":str(exc)[:160],"candles":[],"zones":[]}

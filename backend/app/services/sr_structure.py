@@ -44,7 +44,7 @@ def merge_close_zones(zones, atr, price, bars):
     return out
 
 
-def detect(bars):
+def detect_legacy(bars):
     if len(bars) < 90:
         raise ValueError("Insufficient closed candles")
     tr = [max(b[2]-b[3], abs(b[2]-a[4]), abs(b[3]-a[4])) for a,b in zip(bars,bars[1:])]
@@ -124,3 +124,8 @@ def detect(bars):
         chosen.extend(sorted(side,key=lambda z:z["distance"]))
     supports=select_supports([z for z in zones if z['kind']=='support']+structural_candidates(bars,tr,price),bars,atr,price)
     return supports+merge_close_zones(chosen,atr,price,bars)
+
+
+def detect(bars,frame="1h"):
+    from app.services.sr_active import detect_active
+    return detect_active(bars,frame)
