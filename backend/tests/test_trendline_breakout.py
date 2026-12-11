@@ -85,7 +85,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 4
+    assert state["cursor"] == 123 and state["detector_version"] == 5
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -157,7 +157,7 @@ def test_v2_upgrade_revalidates_saved_pending_entries():
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 4
+        assert state["detector_version"] == 5
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -176,7 +176,7 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         state = dict(detector_version=3,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 4
+        assert state["detector_version"] == 5
         assert state["history_bars"] == 720
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
@@ -439,3 +439,76 @@ def test_read_only_live_trade_journal_and_full_history(tmp_path, monkeypatch):
     assert result["position"]["quote_status"] == "unavailable"
     assert len(result["closed"]) == 10
     assert book.read_text() == original
+
+
+def test_quality_detector_later_contacts_and_score():
+    from app.services import trendline_structure as s
+    from itertools import accumulate
+    for kind in ("HIGH","LOW"):
+        bars=[]
+        for i in range(160):
+            level=200+(.06*i if kind=="LOW" else -.06*i)
+            d=min(3.,.35*min(abs(i-j) for j in (20,75,100,125)))
+            if kind=="LOW":
+                low=level+d
+                bars.append(Candle(low+.5,low+1,low,low+.5,i*HOUR))
+            else:
+                high=level-d
+                bars.append(Candle(high-.5,high,high-1,high-.5,i*HOUR))
+        atr=s.atr_series(bars)
+        sign=1 if kind=="HIGH" else -1
+        edge=[sign*(b.high if sign==1 else b.low) for b in bars]
+        opposite=[sign*(b.low if sign==1 else b.high) for b in bars]
+        zone=s._evaluate(bars,atr,kind,20,75,edge,opposite,[sign*b.close for b in bars],
+                         [0.]+list(accumulate(atr)),s.pivot_radii(bars,atr,kind))
+        assert zone and zone["confirmed"]
+        assert [c["first"]//HOUR for c in zone["clusters"]]==[20,75,100,125]
+        assert zone["lifespan"]==105
+        assert zone["span"]==55
+    assert s.reaction_credit(2)<s.reaction_credit(4)<s.reaction_credit(6)
+    assert s.reaction_credit(6)==s.reaction_credit(20)
+
+
+def test_quality_multiscale_is_causal():
+    from app.services import trendline_structure as s
+    bars=structural_bars()
+    short=bars[:100]
+    ranks=s.pivot_radii(short,s.atr_series(short),"HIGH")
+    assert all(i+radius<len(short) for i,radius in ranks.items())
+    full=s.pivot_radii(bars,s.atr_series(bars),"HIGH")
+    assert full[20]>=8
+
+
+def test_quality_ranking_prefers_outer_structure_and_deduplicates():
+    from app.services import trendline_structure as s
+    def zone(start,end,p,q,score,radius=12,confirmed=True,kind="LOW"):
+        return dict(line=[[start*HOUR,p],[end*HOUR,q]],score=score,
+                    origin_radius=radius,confirmed=confirmed,kind=kind,
+                    half_width=.05,atr=.4,lifespan=end-start,last_touch=end*HOUR)
+    primary=zone(10,65,57.62,57.95,89.8)
+    internal=zone(65,138,57.95,59.37,91.9)
+    duplicate=zone(10,65,57.63,57.96,89.7)
+    stale_weak=zone(0,65,55.,56.,65.)
+    unconfirmed=zone(65,138,57.95,59.5,99.,confirmed=False)
+    ranked=s.rank_distinct([internal,duplicate,primary,stale_weak,unconfirmed],155*HOUR)
+    assert ranked[0]["line"]==primary["line"]
+    assert ranked[1]["role"]=="INTERNAL"
+    assert duplicate["line"] not in [r["line"] for r in ranked]
+    assert len(ranked)<=3 and all(r["confirmed"] for r in ranked)
+    assert s.rank_distinct([internal,stale_weak],155*HOUR)[0]["line"]==internal["line"]
+
+
+def test_quality_upgrade_preserves_open_trade_and_closed_history():
+    from app.services.trendline_structure import DETECTOR_VERSION
+    bars=structural_bars()
+    pending={"zone":{"span":75,"line":[[20*HOUR,100],[95*HOUR,95]]}}
+    state=dict(detector_version=4,position=None,closed=[{"net":5}],cursor=123,
+               setup=pending,breakout_probe={"old":True},lines={})
+    migrate_detector(state,bars)
+    assert state["detector_version"]==DETECTOR_VERSION==5
+    assert state["setup"] is None and "breakout_probe" not in state
+    assert state["closed"]==[{"net":5}] and state["cursor"]==123
+    pos={"entry":100,"side":"LONG","stop":95,"target":110}
+    state=dict(detector_version=4,position=pos,closed=[{"net":5}],lines={})
+    migrate_detector(state,bars)
+    assert state["position"] is pos and state["closed"]==[{"net":5}]
