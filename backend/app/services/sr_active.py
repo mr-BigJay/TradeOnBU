@@ -272,8 +272,9 @@ def detect_active(bars,frame="1h"):
             touches=len(times),flip=flip,reaction=round(z["displacement"],2),
             first=times[0],last=times[-1],touch_times=times,distance=round(distance,3),
             tier="major" if z["structural"] else "minor",structural=z["structural"],
-            structure_type="external" if z.get("external") else "internal",
-            prominence_atr=round(z["prominence"],2) if z.get("external") else None,
+            **(dict(structure_type="external" if z.get("external") else "internal",
+                    prominence_atr=round(z["prominence"],2) if z.get("external") else None)
+               if frame=="1h" else {}),
             state=life["state"],retests=len(retests),max_penetration=round(max((r["depth"] for r in retests),default=0),3),
             bos=z["bos"],displacement_atr=round(z["displacement"],2),confirmed_at=bars[z["confirmed"]][0]))
     return select_zones(candidates,price,atr,frame,bars[-1][0])
