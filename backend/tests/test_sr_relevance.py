@@ -63,3 +63,15 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(select_zones(zones,100,2,"1h")[0]["display_scope"],"local")
         self.assertNotIn("display_scope",select_zones(zones,100,1,"4h")[0])
         self.assertNotIn("display_scope",select_zones(zones,100,1,"1d")[0])
+
+    def test_overlapping_fresh_beats_mitigated_and_limit_edge(self):
+        zones=[zone("resistance",101,101.2,92,"Mitigated"),
+               zone("resistance",101.1,101.3,72,"Fresh")]
+        out=select_zones(zones,100,1,"1h")
+        self.assertEqual(len(out),1)
+        self.assertEqual(out[0]["state"],"Fresh")
+        zones=[zone("resistance",107.9,108.1,70),
+               zone("resistance",108.2,108.4,92)]
+        out=select_zones(zones,100,1,"1h")
+        self.assertEqual(out[0]["display_scope"],"local")
+        self.assertEqual(out[0]["low"],107.9)
