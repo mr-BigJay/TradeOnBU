@@ -484,7 +484,7 @@ def test_quality_ranking_prefers_outer_structure_and_deduplicates():
     def zone(start,end,p,q,score,radius=12,confirmed=True,kind="LOW"):
         return dict(line=[[start*HOUR,p],[end*HOUR,q]],score=score,
                     origin_radius=radius,confirmed=confirmed,kind=kind,
-                    half_width=.05,atr=.4,lifespan=end-start,last_touch=end*HOUR)
+                    half_width=.05,atr=.4,span=end-start,lifespan=end-start,last_touch=end*HOUR)
     primary=zone(10,65,57.62,57.95,89.8)
     internal=zone(65,138,57.95,59.37,91.9)
     duplicate=zone(10,65,57.63,57.96,89.7)
