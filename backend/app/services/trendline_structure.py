@@ -12,6 +12,7 @@ DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis windo
 MIN_SPAN = 45
 CLUSTER_GAP = 15
 LATER_TOUCH_SPAN = 25
+MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 3
 PRIMARY_SCORE_TOLERANCE = 12.0
 DETECTOR_VERSION = 5
@@ -83,6 +84,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     prev_outside = False
     excursion = 0.0
     body_violations = 0
+    previous_contact = None
     for i in range(a, len(bars)):
         level = edge[a]+slope*(bars[i].time_ms-origin)/HOUR
         outer = closes[i]-level > width
@@ -96,15 +98,17 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         delta = edge[i]-level
         contact = abs(delta) <= width or (width < delta <= 0.25*scale and not outer)
         if contact:
+            gap = i-previous_contact if previous_contact is not None else i+1
+            previous_contact = i
             if not clusters:
                 clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
             else:
                 last = clusters[-1]
                 required = MIN_SPAN if len(clusters) == 1 else LATER_TOUCH_SPAN
-                if (i-last["last"] > CLUSTER_GAP and i-last["first"] >= required
+                if (gap > CLUSTER_GAP and i-last["first"] >= required
                         and excursion >= 2.0):
                     clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
-                elif i-last["last"] <= CLUSTER_GAP:
+                elif gap <= CLUSTER_GAP and i-last["first"] <= MAX_CLUSTER_SPAN:
                     last["last"] = i
                     last["raw"] += 1
                     last["errors"].append(abs(delta))
