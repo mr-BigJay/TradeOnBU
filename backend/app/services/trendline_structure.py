@@ -15,6 +15,7 @@ LATER_TOUCH_SPAN = 25
 MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 3
 PRIMARY_SCORE_TOLERANCE = 12.0
+COLLINEAR_SCORE_TOLERANCE = 2.0
 DETECTOR_VERSION = 5
 MIN_SCORE = 70
 MIN_ANGLE = 15
@@ -144,7 +145,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     origin_score = 10 + 7*(origin_radius-4)/8 + 3*(second_radius-4)/8
     lifespan = contacts[-1]-a
     lifespan_score = 10*min(1.0,lifespan/120)
-    touch_score = 20*min(1.0,len(clusters)/4)
+    touch_score = min(20.0, 14.0+3.0*(len(clusters)-2))
     errors = [sum(c["errors"])/len(c["errors"]) for c in clusters]
     precision = 10*max(0.0,1-sum(errors)/len(errors)/(0.25*scale))
     reaction_score = 20*sum(reaction_credit(r) for r in reactions)/len(reactions)
@@ -210,7 +211,7 @@ def outer_parent(parent,child,now):
 
 def rank_distinct(candidates,now):
     """Select a confirmed main structure plus at most two nonduplicate alternatives."""
-    ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["last_touch"]),reverse=True)
+    ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["span"],z["last_touch"]),reverse=True)
     if not ordered:
         return []
     main=ordered[0]
@@ -222,6 +223,13 @@ def rank_distinct(candidates,now):
         if not parents:
             break
         main=max(parents,key=lambda z:(z["origin_radius"],z["score"],z["lifespan"]))
+    # For equivalent geometries, keep the earliest origin and widest anchor
+    # span, provided the actual quality score is essentially equivalent.
+    equivalent=[z for z in ordered if z["confirmed"]==main["confirmed"]
+                and z["score"]>=main["score"]-COLLINEAR_SCORE_TOLERANCE
+                and near_duplicate(z,main,now)]
+    if equivalent:
+        main=max(equivalent+[main],key=lambda z:(-z["line"][0][0],z["span"],z["score"]))
     selected=[dict(main,role="PRIMARY")]
     for z in ordered:
         if z is main or not z["confirmed"]:
