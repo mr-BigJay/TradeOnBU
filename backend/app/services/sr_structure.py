@@ -1,6 +1,7 @@
 """Horizontal support/resistance detection on closed OHLC bars; no execution."""
 from statistics import median
 from math import isfinite
+from app.services.sr_support import structural_candidates, select_supports
 
 def merge_close_zones(zones, atr, price, bars):
     """Merge same-role bands with a bounded union width and unique touches."""
@@ -110,7 +111,9 @@ def detect(bars):
                           first=bars[independent[0][1]][0],last=bars[relevant[-1][1]][0],
                           distance=round(dist,3),touch_times=[bars[v[1]][0] for v in independent]))
     chosen=[]
-    for kind in ("support","resistance"):
+    # Preserve the existing resistance path exactly; support is selected
+    # separately from ALL valid candidates before any top-three truncation.
+    for kind in ("resistance",):
         candidates=sorted((z for z in zones if z["kind"]==kind),
                           key=lambda z:(-(z["score"]-min(15,z["distance"])),z["distance"]))
         side=[]
@@ -119,4 +122,5 @@ def detect(bars):
             side.append(z)
             if len(side)==3: break
         chosen.extend(sorted(side,key=lambda z:z["distance"]))
-    return merge_close_zones(chosen,atr,price,bars)
+    supports=select_supports([z for z in zones if z['kind']=='support']+structural_candidates(bars,tr,price),bars,atr,price)
+    return supports+merge_close_zones(chosen,atr,price,bars)
