@@ -1,6 +1,6 @@
 export type Bar = [number,number,number,number,number];
 export type Pair = [number,number];
-export type Zone = {line:Pair[];half_width:number;atr:number;angle:number;span:number;score:number;kind:"HIGH"|"LOW";confirmed:boolean;clusters:{first:number;last:number;raw:number;reaction_atr:number}[];last_touch:number};
+export type Zone = {line:Pair[];half_width:number;atr:number;angle:number;span:number;score:number;kind:"HIGH"|"LOW";confirmed:boolean;clusters:{first:number;last:number;raw:number;reaction_atr:number}[];last_touch:number;detector_version?:number;role?:"PRIMARY"|"SECONDARY"|"INTERNAL";origin_radius?:number;second_radius?:number;lifespan?:number;alternatives?:Zone[]};
 export type Point = {time:number;price:number};
 export type Breakout = {time:number;first_close:number;side:"LONG"|"SHORT";zone:Zone};
 export type ChartReport = {candles?:Bar[];zones?:{HIGH?:Zone|null;LOW?:Zone|null};position?:{side?:"LONG"|"SHORT";opened:number;entry:number;stop:number;target:number;line?:Pair[];zone?:Zone};setup?:{side?:"LONG"|"SHORT";line:Pair[];zone?:Zone;broken?:number;peak?:number;trough?:number};breakout_probe?:{first_close:number;kind?:"HIGH"|"LOW";zone:Zone};chart_breakouts?:Breakout[]};
