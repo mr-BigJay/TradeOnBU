@@ -72,7 +72,7 @@ def origin_candidates(bars,frame="1h"):
                 major=(bos and i>=12 and i+12<len(bars) and
                        sign*p==min(sign*b[idx] for b in bars[i-12:i+13]))
                 best=dict(kind="support" if sign==1 else "resistance",sign=sign,
-                          low=lo,high=hi,origin=i,confirmed=i+k+1,atr=atr,
+                          low=lo,high=hi,origin=i,confirmed=max(i+4,i+k+1,i+12 if major else i),atr=atr,
                           displacement=progress[k],efficiency=efficiency,bos=bool(bos),
                           structural=bool(major))
                 # Earliest qualifying departure is the origin evidence.
