@@ -117,7 +117,8 @@ class SRTests(unittest.TestCase):
             rows.append(dict(time=t,open="100",high="101",low="99",close="100"))
         # Exactly at the boundary between two 200-candle pages: open
         # equals the prior close but lies below the actual traded low.
-        rows[2200].update(open="100",high="104",low="101",close="102")
+        carried_index=2200
+        rows[carried_index].update(open="100",high="104",low="101",close="102")
         if bad=="open": rows[600]["open"]="98"
         if bad=="close": rows[600]["close"]="105"
         if bad=="nan": rows[600]["open"]="nan"
@@ -129,7 +130,7 @@ class SRTests(unittest.TestCase):
             bars=scanner.history(None,symbol,"1h",now)
             if not gap:
                 self.assertEqual(scanner.history(None,symbol,"1h",now),bars)
-        return bars,rows[600]["time"],cap
+        return bars,rows[carried_index]["time"],cap
 
     def test_carried_open_across_page_preserves_raw_extremes(self):
         bars,t,cap=self.history_fixture()
