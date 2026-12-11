@@ -11,6 +11,10 @@ LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
 CLUSTER_GAP = 15
+LATER_TOUCH_SPAN = 25
+MAX_RANKED_ZONES = 3
+PRIMARY_SCORE_TOLERANCE = 12.0
+DETECTOR_VERSION = 5
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -62,7 +66,7 @@ def spacing_score(span):
     return 20*min(1.0,span/50)
 
 
-def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
+def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
     scale = (atr_prefix[b+1]-atr_prefix[a])/(b-a+1)
@@ -96,13 +100,19 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
                 clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
             else:
                 last = clusters[-1]
-                if (i-last["last"] > CLUSTER_GAP and i-last["first"] >= MIN_SPAN
+                required = MIN_SPAN if len(clusters) == 1 else LATER_TOUCH_SPAN
+                if (i-last["last"] > CLUSTER_GAP and i-last["first"] >= required
                         and excursion >= 2.0):
                     clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
-                else:
+                elif i-last["last"] <= CLUSTER_GAP:
                     last["last"] = i
                     last["raw"] += 1
                     last["errors"].append(abs(delta))
+                else:
+                    # A distant but non-independent contact is not allowed to
+                    # extend a cluster indefinitely or refresh its validity.
+                    excursion = 0.0
+                    continue
             contacts.append(i)
             excursion = 0.0
         elif clusters:
@@ -121,18 +131,30 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
                         for i in range(c["last"]+1,end)),default=0.0)
         reactions.append(reaction)
     span = b-a
-    gap_score = spacing_score(span)
-    angle_score = 20*max(.5,1-max(0,25-angle,angle-35)/20)
+    scales = pivot_scales or {i: 4 for i in (a, b)}
+    origin_radius = scales.get(a, 4)
+    second_radius = scales.get(b, 4)
+    gap_score = spacing_score(span)/2
+    angle_score = 10*max(.5,1-max(0,25-angle,angle-35)/20)
+    # Structural importance: causal multiscale extrema, not simply age.
+    origin_score = 10 + 7*(origin_radius-4)/8 + 3*(second_radius-4)/8
+    lifespan = contacts[-1]-a
+    lifespan_score = 10*min(1.0,lifespan/120)
+    touch_score = 20*min(1.0,len(clusters)/4)
     errors = [sum(c["errors"])/len(c["errors"]) for c in clusters]
-    # Equal weight per cluster; raw repeated touches never inflate count.
     precision = 10*max(0.0,1-sum(errors)/len(errors)/(0.25*scale))
-    reaction_score = 30*sum(min(1.0,r/2) for r in reactions)/len(reactions)
-    score = (gap_score+angle_score+10*min(1.0,span/120)
-             +10*min(1.0,len(clusters)/3)+precision+reaction_score)
+    reaction_score = 20*sum(reaction_credit(r) for r in reactions)/len(reactions)
+    score = gap_score+angle_score+origin_score+lifespan_score+touch_score+precision+reaction_score
     if score < MIN_SCORE:
         return None
     return dict(line=line, half_width=width, atr=scale, angle=round(sign*-angle,2),
                 span=span, score=round(score,1), kind=kind,
+                detector_version=DETECTOR_VERSION, origin_radius=origin_radius,
+                second_radius=second_radius, lifespan=lifespan,
+                score_parts=dict(spacing=round(gap_score,2),angle=round(angle_score,2),
+                                 origin=round(origin_score,2),lifespan=round(lifespan_score,2),
+                                 touches=round(touch_score,2),precision=round(precision,2),
+                                 reaction=round(reaction_score,2)),
                 confirmed=all(r >= 1.5 for r in reactions[-2:]),
                 clusters=[dict(first=bars[c["first"]].time_ms,
                                last=bars[c["last"]].time_ms,
@@ -141,31 +163,107 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix):
                 last_touch=bars[contacts[-1]].time_ms)
 
 
-def best_zones(bars):
-    """Rank every eligible pair; return at most one zone for each direction."""
-    bars = bars[-LOOKBACK:]
-    result = {"HIGH": None, "LOW": None}
-    if len(bars) < MIN_SPAN+15:
+def reaction_credit(r):
+    """Reward strong reactions beyond 2 ATR, capped at 6 ATR."""
+    return .7*min(1.0,max(0.0,r)/2)+.3*min(1.0,max(0.0,r-2)/4)
+
+
+def pivot_radii(bars, atr, kind):
+    result = {}
+    for radius in (4,8,12):
+        for i in pivots(bars,atr,kind,radius):
+            result[i] = radius
+    return result
+
+
+def near_duplicate(a,b,now):
+    # Compare both endpoints of overlapping structure, not merely current price.
+    start=max(a["line"][0][0],b["line"][0][0])
+    if start>=now:
+        return False
+    tolerance=max(a["half_width"]+b["half_width"],.25*min(a["atr"],b["atr"]))
+    return all(abs(projected(a["line"],t)-projected(b["line"],t))<=tolerance
+               for t in (start,now))
+
+
+def outer_parent(parent,child,now):
+    """Earlier, stronger-scale envelope of a younger internal line."""
+    if not parent["confirmed"] or not child["confirmed"]:
+        return False
+    start=child["line"][0][0]
+    if parent["line"][0][0]>=start or parent["line"][1][0]>now:
+        return False
+    if parent["origin_radius"]<8 or parent["score"]<child["score"]-PRIMARY_SCORE_TOLERANCE:
+        return False
+    if parent["last_touch"]<start or now<=start:
+        return False
+    sign=1 if child["kind"]=="LOW" else -1
+    diffs=[sign*(projected(child["line"],t)-projected(parent["line"],t))
+           for t in (start,now)]
+    width=parent["half_width"]+child["half_width"]
+    return min(diffs)>=-width and max(diffs)>width
+
+
+def rank_distinct(candidates,now):
+    """Select a confirmed main structure plus at most two nonduplicate alternatives."""
+    ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["last_touch"]),reverse=True)
+    if not ordered:
+        return []
+    main=ordered[0]
+    # Walk outward through causally established older envelopes; never promote
+    # a substantially lower-scoring or unconfirmed old line merely for age.
+    while True:
+        parents=[z for z in ordered if outer_parent(z,main,now)
+                 and z["score"]>=ordered[0]["score"]-PRIMARY_SCORE_TOLERANCE]
+        if not parents:
+            break
+        main=max(parents,key=lambda z:(z["origin_radius"],z["score"],z["lifespan"]))
+    selected=[dict(main,role="PRIMARY")]
+    for z in ordered:
+        if z is main or not z["confirmed"]:
+            continue
+        if any(near_duplicate(z,other,now) for other in selected):
+            continue
+        selected.append(dict(z,role="INTERNAL" if outer_parent(main,z,now) else "SECONDARY"))
+        if len(selected)>=MAX_RANKED_ZONES:
+            break
+    return selected
+
+
+def ranked_zones(bars):
+    """Rank distinct structures using only the supplied closed candle prefix."""
+    bars=bars[-LOOKBACK:]
+    result={"HIGH":[],"LOW":[]}
+    if len(bars)<MIN_SPAN+15:
         return result
-    atr = atr_series(bars)
-    atr_prefix = [0.0]
+    atr=atr_series(bars)
+    atr_prefix=[0.0]
     for value in atr:
         atr_prefix.append(atr_prefix[-1]+value)
     for kind in result:
-        sign = 1 if kind == "HIGH" else -1
-        edge = [sign*(c.high if sign == 1 else c.low) for c in bars]
-        opposite = [sign*(c.low if sign == 1 else c.high) for c in bars]
-        closes = [sign*c.close for c in bars]
-        points = pivots(bars, atr, kind)
-        best = None
+        sign=1 if kind=="HIGH" else -1
+        edge=[sign*(c.high if sign==1 else c.low) for c in bars]
+        opposite=[sign*(c.low if sign==1 else c.high) for c in bars]
+        closes=[sign*c.close for c in bars]
+        scales=pivot_radii(bars,atr,kind)
+        points=sorted(scales)
+        candidates=[]
         for j,b in enumerate(points):
             for a in points[:j]:
-                if b-a < MIN_SPAN or edge[b] >= edge[a]:
+                if b-a<MIN_SPAN or edge[b]>=edge[a]:
                     continue
-                zone = _evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix)
-                if zone and (best is None or
-                             (zone["score"],zone["span"],zone["last_touch"]) >
-                             (best["score"],best["span"],best["last_touch"])):
-                    best = zone
-        result[kind] = best
+                zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales)
+                if zone:
+                    candidates.append(zone)
+        result[kind]=rank_distinct(candidates,bars[-1].time_ms)
     return result
+
+
+def best_zones(bars):
+    """Compatibility: only primary is consumed by the existing breakout engine.
+
+    Alternatives are observational metadata, never independent trade triggers.
+    """
+    ranked=ranked_zones(bars)
+    return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
+            for kind,zones in ranked.items()}
