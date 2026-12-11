@@ -3,7 +3,7 @@ import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi,
 
 import { zoneOrigin, zoneSpan } from "./srZoneGeometry";
 import { apiFetch } from "./api";
-import { heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
+import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
 
 export type Bar=[number,number,number,number,number];
 export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[]};
@@ -29,21 +29,25 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
         const spacing=range?size.width/Math.max(1,range.to-range.from):8;
         const end=size.width-5;
         ctx.save();
-        // Draw the heat layer first, in the future area only. S&R remains
-        // visible above it, and the entire primitive stays behind candles.
-        const heat=heatSpan(last,size.width,spacing);
-        if(heat&&heatBands.length){
-          ctx.save();
-          ctx.beginPath();ctx.rect(heat.start,0,heat.end-heat.start,size.height);ctx.clip();
-          for(const band of heatBands){
-            const hi=series.priceToCoordinate(band.high),lo=series.priceToCoordinate(band.low);
-            if(hi==null||lo==null)continue;
-            const top=Math.max(0,Math.min(hi,lo)),bottom=Math.min(size.height,Math.max(hi,lo));
-            if(bottom<=top)continue;
-            ctx.fillStyle=heatColor(band.intensity);
-            ctx.fillRect(heat.start,top,heat.end-heat.start,bottom-top);
-          }
-          ctx.restore();
+        // Each heat band extends from the rightmost candle intersecting
+        // its own price range. Start beyond that candle's entire width,
+        // not at a shared vertical boundary. Include a small price-space
+        // safety margin so antialiased candle wicks remain unobscured.
+        for(const band of heatBands){
+          const hi=series.priceToCoordinate(band.high),lo=series.priceToCoordinate(band.low);
+          if(hi==null||lo==null)continue;
+          const rawTop=Math.min(hi,lo),rawBottom=Math.max(hi,lo);
+          const top=Math.max(0,rawTop),bottom=Math.min(size.height,rawBottom);
+          if(bottom<=top)continue;
+          const p1=series.coordinateToPrice(rawTop-2),p2=series.coordinateToPrice(rawBottom+2);
+          const safeLow=p1==null||p2==null?band.low:Math.min(band.low,p1,p2);
+          const safeHigh=p1==null||p2==null?band.high:Math.max(band.high,p1,p2);
+          const anchor=heatAnchor(bars,safeLow,safeHigh);
+          if(anchor==null)continue;
+          const span=heatSpan(scale.timeToCoordinate(utc(anchor)),size.width,spacing);
+          if(!span)continue;
+          ctx.fillStyle=heatColor(band.intensity);
+          ctx.fillRect(span.start,top,span.end-span.start,bottom-top);
         }
         const labels:{y:number;text:string;color:string;start:number}[]=[];
         for(const z of show?zones:[]){
