@@ -71,6 +71,13 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
           for(const z of [r.zones?.HIGH,r.zones?.LOW]){
             if(!z||!validLine(z.line))continue;
             const col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
+            for(const other of z.alternatives??[]){
+              if(!validLine(other.line))continue;
+              line(other.line,other.half_width,other.role==="INTERNAL"?"#94a3b8":col,[3,5]);
+              const last=bars[bars.length-1];
+              const p=last&&point({time:last[0],price:project(other.line,last[0])});
+              if(p)label(p,other.role==="INTERNAL"?"Internal · "+other.score:"Secondary · "+other.score,other.role==="INTERNAL"?"#94a3b8":col);
+            }
             line(z.line,z.half_width,col,z.confirmed?[]:[4,4]);
             for(const [time,price] of z.line){const p=point({time,price});if(p)dot(p,col);}
             for(const c of z.clusters){
