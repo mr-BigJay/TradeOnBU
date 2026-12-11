@@ -19,6 +19,6 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run build
-      - run: npx vitest run src/trendlineChartModel.test.ts --maxWorkers=1 --minWorkers=1
+      - run: npx vitest run src/trendlineChartModel.test.ts src/trendlineViewport.test.ts --maxWorkers=1 --minWorkers=1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/test-trendline-pro-chart.mjs
