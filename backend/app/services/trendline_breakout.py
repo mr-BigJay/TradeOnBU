@@ -11,7 +11,7 @@ from time import time
 
 from app.domain.candle_quality import acceptable_prices
 from app.services.trendline_structure import (best_zones, outside, projected,
-                                              LOOKBACK, DISPLAY_BARS, MIN_SPAN)
+                                              LOOKBACK, DISPLAY_BARS, MIN_SPAN, DETECTOR_VERSION)
 from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
@@ -32,8 +32,9 @@ def refresh_zones(state, bars):
 
 
 def migrate_detector(state, history):
-    if state.get("detector_version") == 4:
+    if state.get("detector_version") == DETECTOR_VERSION:
         return
+    previous_version = state.get("detector_version")
     # Preserve open trades and journal. Revalidate pending anchors under
     # the shorter window, using candle timestamps (also for equity sessions).
     setup = state.get("setup") or {}
@@ -42,11 +43,13 @@ def migrate_detector(state, history):
     available = {bar.time_ms for bar in history[-LOOKBACK:]}
     valid = (zone.get("span", 0) >= MIN_SPAN and len(anchors) == 2
              and all(anchor[0] in available for anchor in anchors))
-    if not state.get("position") and not valid:
+    # Old pending signals belong to the previous ranking policy. Existing
+    # open positions and closed history are preserved exactly.
+    if not state.get("position") and (previous_version == 4 or not valid):
         state["setup"] = None
     state.pop("breakout_probe", None)
     refresh_zones(state, history)
-    state["detector_version"] = 4
+    state["detector_version"] = DETECTOR_VERSION
 
 
 def advance(state, history, bar, allow_entry=True, scan=True):
