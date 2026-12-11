@@ -1,8 +1,8 @@
-"""V1.6 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V1.7 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.6"
+VERSION="1.7"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 
@@ -204,6 +204,51 @@ def detect_active(bars,frame="1h"):
             tier="major" if z["structural"] else "minor",structural=z["structural"],
             state=life["state"],retests=len(retests),max_penetration=round(max((r["depth"] for r in retests),default=0),3),
             bos=z["bos"],displacement_atr=round(z["displacement"],2),confirmed_at=bars[z["confirmed"]][0]))
+    return select_zones(candidates,price,atr,frame)
+
+
+def select_hourly(chosen,price,atr):
+    """Keep local actionable zones distinct from distant structural context."""
+    limit=max(6*atr,.08*price)
+    close_limit=min(limit,max(2*atr,.02*price))
+    # Distance uses the near edge, not the midpoint or rounded percentage.
+    def gap(z):
+        return max(z["low"]-price,price-z["high"],0)
+    def state_rank(z):
+        return {"Fresh":0,"Tested":1,"Mitigated":2}.get(z["state"],3)
+    def tagged(z,scope,reason):
+        return dict(z,display_scope=scope,display_reason=reason)
+    ordered=sorted(chosen,key=lambda z:(gap(z),state_rank(z),-z["score"],-z["first"]))
+    nearest=ordered[0]
+    eligible=[z for z in ordered if gap(z)<=limit and
+              (z["state"]!="Mitigated" or (z is nearest and gap(z)<=close_limit))]
+    result=[]
+    if eligible:
+        first=eligible[0]
+        # Prefer fresher evidence only among comparably close zones; do not
+        # skip an important nearby level for a much more distant high score.
+        tolerance=min(.5*atr,.005*price)
+        near=min((z for z in eligible if gap(z)<=gap(first)+tolerance),
+                 key=lambda z:(state_rank(z),gap(z),-z["score"],-z["first"]))
+        result.append(tagged(near,"local","near"))
+        separation=max(min(atr,.015*price),.004*price)
+        deeper=[z for z in eligible if z is not near and gap(z)>gap(near)
+                and z["state"] in ("Fresh","Tested") and z["bos"] and z["score"]>=70
+                and max(z["low"]-near["high"],near["low"]-z["high"],0)>=separation]
+        if deeper:
+            second=min(deeper,key=lambda z:(gap(z),state_rank(z),-z["score"],-z["first"]))
+            result.append(tagged(second,"local","secondary"))
+    # At most one context zone per side, only if a slot remains. Never force
+    # a second local level, and never disguise weak evidence as actionable.
+    if len(result)<2:
+        remote=[z for z in ordered if gap(z)>limit and z["state"] in ("Fresh","Tested")]
+        if remote:
+            context=max(remote,key=lambda z:(z["structural"],z["score"],-gap(z),-state_rank(z)))
+            result.append(tagged(context,"context","distance"))
+    return result
+
+
+def select_zones(candidates,price,atr,frame):
     result=[]
     for kind in ("support","resistance"):
         chosen=[]
@@ -216,6 +261,9 @@ def detect_active(bars,frame="1h"):
                 continue
             chosen.append(z)
         if not chosen:
+            continue
+        if frame=="1h":
+            result.extend(select_hourly(chosen,price,atr))
             continue
         near=min(chosen,key=lambda v:(v["distance"],-v["score"]))
         result.append(near)
