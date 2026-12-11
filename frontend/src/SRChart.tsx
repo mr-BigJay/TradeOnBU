@@ -6,7 +6,7 @@ import { apiFetch } from "./api";
 import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
 
 export type Bar=[number,number,number,number,number];
-export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[];tier?:string;state?:string;retests?:number;bos?:boolean;displacement_atr?:number;max_penetration?:number;display_scope?:"local"|"context";display_reason?:"near"|"secondary"|"distance"};
+export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[];tier?:string;state?:string;retests?:number;bos?:boolean;displacement_atr?:number;max_penetration?:number;display_scope?:"local"|"context";structure_type?:"external"|"internal";prominence_atr?:number|null;display_reason?:"near"|"secondary"|"distance"|"external"};
 export const zoneColor=(z:Zone)=>z.kind==="support"?"#2dd4bf":"#f0788f";
 export const num=(n:number|undefined|null)=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:9});
 const utc=(ms:number)=>Math.floor(ms/1000) as UTCTimestamp;
@@ -69,7 +69,7 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
           ctx.fillStyle=col+"38";ctx.fillRect(future,top,end-future,height);
           ctx.strokeStyle=col+"78";ctx.lineWidth=.8;
           ctx.strokeRect(start+.5,top+.5,Math.max(0,end-start-1),Math.max(0,height-1));
-          if(end-future>=48)labels.push({y:(top+bottom)/2,start:future,text:(z.kind==="support"?"S":"R")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
+          if(end-future>=48)labels.push({y:(top+bottom)/2,start:future,text:(z.kind==="support"?"S":"R")+(z.structure_type==="external"?" MAIN":"")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
         }
         // Labels are kept entirely within the forward area and separated
         // vertically; the colored bands themselves retain their true scale.
