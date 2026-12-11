@@ -389,3 +389,53 @@ def test_chart_backfill_is_read_only_bounded_and_independent(tmp_path, monkeypat
     assert asyncio.run(route.chart_history("BTCUSDT",840*HOUR))["candles"] == []
     assert len(calls) == 2
     assert book.read_text() == original
+
+
+def test_read_only_live_trade_journal_and_full_history(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from app.routes import trendline as route
+    from app.services.trendline_breakout import settle, NOTIONAL, COST
+    from pytest import approx
+    book = tmp_path / "paper.json"
+    closed = [dict(opened=i*HOUR, ended=(i+1)*HOUR, entry=100, exit=101,
+                   side="LONG", net=i/10) for i in range(35)]
+    position = dict(opened=40*HOUR,entry=100,side="SHORT",stop=110,target=80)
+    original = json.dumps({"states":{"BTCUSDT":{"position":position,"closed":closed[::2]+closed[1::2]},
+                                      "ETHUSDT":{"position":None,"closed":[]}}})
+    book.write_text(original)
+    monkeypatch.setattr(route,"BOOK",book)
+    calls = []
+    class FakeMarket:
+        async def fetch_ticker(self,symbol):
+            calls.append(symbol)
+            return 95, None
+    monkeypatch.setattr(route,"MarketDataService",FakeMarket)
+    for side in ("LONG", "SHORT"):
+        for price in (95,100,105):
+            trade = dict(entry=100, exit=price, side=side)
+            settle({"balance":1000},trade)
+            assert route.estimated_net(trade,price) == approx(trade["net"])
+    assert route.estimated_net(position,100) == approx(-2*NOTIONAL*COST)
+    assert route.estimated_net(position,float("nan")) is None
+    for page,expected in [(1,list(range(34,24,-1))),(2,list(range(24,14,-1))),
+                          (3,list(range(14,4,-1))),(4,list(range(4,-1,-1)))]:
+        result = asyncio.run(route.trade_history("BTCUSDT",page))
+        assert result["total"] == 35 and result["pages"] == 4 and result["page"] == page
+        assert [t["opened"]//HOUR for t in result["closed"]] == expected
+        assert result["position"]["net"] == approx(6.25-NOTIONAL*COST*1.95)
+        assert result["position"]["quote_price"] == 95
+        assert result["position"]["quote_status"] == "live"
+    assert asyncio.run(route.trade_history("BTCUSDT",999))["page"] == 4
+    assert asyncio.run(route.trade_history("ETHUSDT",1))["position"] is None
+    assert asyncio.run(route.trade_history("UNKNOWN",1))["total"] == 0
+    assert calls == ["BTCUSDT"]*5
+    class FailedMarket:
+        async def fetch_ticker(self,symbol):
+            raise RuntimeError("offline")
+    monkeypatch.setattr(route,"MarketDataService",FailedMarket)
+    result = asyncio.run(route.trade_history("BTCUSDT",1))
+    assert result["position"]["net"] is None
+    assert result["position"]["quote_status"] == "unavailable"
+    assert len(result["closed"]) == 10
+    assert book.read_text() == original

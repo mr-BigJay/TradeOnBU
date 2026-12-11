@@ -1,9 +1,11 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException
+import math
+from time import time
+from fastapi import APIRouter, Depends, HTTPException, Query
 from app.domain.candle_quality import price_shape
 from app.services.market_data import MarketDataService
 from app.routes.auth import require_dashboard_access
-from app.services.trendline_breakout import BOOK, account
+from app.services.trendline_breakout import BOOK, account, NOTIONAL, COST
 
 router = APIRouter(dependencies=[Depends(require_dashboard_access)])
 
@@ -76,3 +78,47 @@ async def chart_history(symbol: str, before: int):
     candles = [rows[t] for t in sorted(rows)]
     has_more = bool(candles and candles[0][0] > cutoff and len(page) >= CHART_PAGE_SIZE)
     return dict(candles=candles, has_more=has_more)
+
+
+TRADE_PAGE_SIZE = 10
+
+
+def estimated_net(position, price):
+    """Same round-trip cost assumption as the paper settlement, read-only."""
+    entry = position.get("entry")
+    if not isinstance(entry, (int, float)) or not isinstance(price, (int, float)):
+        return None
+    if not (math.isfinite(entry) and math.isfinite(price) and entry > 0 and price > 0):
+        return None
+    ratio = price / entry
+    direction = -1 if position.get("side") == "SHORT" else 1
+    return NOTIONAL * (direction * (ratio - 1) - COST * (1 + ratio))
+
+
+@router.get("/api/gui/trendline/trades")
+async def trade_history(symbol: str, page: int = Query(1, ge=1)):
+    """Read-only selected-symbol journal and live estimate of open net P&L."""
+    book = json.loads(BOOK.read_text()) if BOOK.exists() else {}
+    state = book.get("states", {}).get(symbol, {})
+    closed = sorted(state.get("closed", []),
+                    key=lambda t: (t.get("opened", 0), t.get("ended", 0)), reverse=True)
+    total = len(closed)
+    pages = max(1, (total + TRADE_PAGE_SIZE - 1) // TRADE_PAGE_SIZE)
+    page = min(page, pages)
+    offset = (page - 1) * TRADE_PAGE_SIZE
+    position = state.get("position")
+    current = None
+    if position:
+        current = dict(position, net=None, quote_price=None, quote_at=None, quote_status="unavailable")
+        try:
+            price, exchange_ms = await MarketDataService().fetch_ticker(symbol)
+            net = estimated_net(position, price)
+            if net is not None:
+                current.update(net=net, quote_price=price,
+                               quote_at=int(time()*1000), exchange_time=exchange_ms,
+                               quote_status="live")
+        except Exception:
+            pass  # No fabricated or stale live profit on exchange errors.
+    return dict(symbol=symbol, position=current,
+                closed=closed[offset:offset+TRADE_PAGE_SIZE],
+                total=total, page=page, pages=pages, page_size=TRADE_PAGE_SIZE)

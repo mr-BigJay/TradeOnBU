@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type CSSProperties } from "react";
 import { apiFetch } from "./api";
 import { TrendlineProChart } from "./TrendlineProChart";
+import { TrendlineTradeHistory } from "./TrendlineTradeHistory";
 import { mergeChartCandles, CHART_HISTORY_BARS, type ChartReport } from "./trendlineChartModel";
 import "./trendline.css";
 
@@ -186,7 +187,6 @@ export function TrendlinePage(){
   const markets=data?.markets||[], all=markets.filter(m=>(kind==="all"||m.group===kind)&&(!filter||m.stage===filter)&&m.symbol.includes(query.trim().toUpperCase()));
   const active=markets.find(m=>m.symbol===symbol),acc=data?.account;
   const r=useMemo(()=>loaded===symbol&&data?{...data,candles:mergeChartCandles(data.candles??[],older?.symbol===symbol?older.bars:[])}:undefined,[loaded,symbol,data,older]);
-  const trades=r?.position?[r.position,...(r.closed||[])]:r?.closed||[];
   return <section className="tl" dir="rtl"><header className="tl-head"><div><small>BITUNIX  /  PAPER</small><h1>اسکنر ترندلاین</h1></div><div className="tl-status">{failed?"خطای دریافت گزارش":data?.checked?(Date.now()/1000-data.checked>180?"گزارش قدیمی":"آخرین اسکن")+" · "+stamp(data.checked*1000):"در انتظار گزارش"}</div></header>
   <div className="tl-stats">{[["ارزش حساب",num(acc?.equity),"USDT"],["مارجین آزاد",num(acc?.free),"USDT"],["مارجین درگیر",num(acc?.reserved),"USDT"],["پوزیشن باز",num(acc?.positions),""],["مارجین هر ورود","25","USDT · 5×"]].map(([label,v,u])=><div key={label}><span>{label}</span><b dir="ltr">{v} <small>{u}</small></b></div>)}</div>
   <div className={"tl-grid"+(wide?" tl-chart-wide":"")} style={{"--tl-market-fr":(100-chartShare)+"fr","--tl-chart-fr":chartShare+"fr"} as CSSProperties}><section className="tl-panel"><header><h2>بازارها</h2><span>{all.length.toLocaleString("fa-IR")} نماد</span></header>
@@ -202,5 +202,5 @@ export function TrendlinePage(){
     {!r.zones?.LOW&&!r.zones?.HIGH&&<small>ناحیه معتبر ساختاری پیدا نشد.</small>}
     </div></>:<p className="tl-empty">در حال دریافت چارت</p>}
   <div className="tl-levels">{[[r?.setup?.side==="SHORT"?"کف ورود":"سطح ورود",r?.setup?.trough??r?.setup?.peak??r?.position?.entry],["حد ضرر",r?.position?.stop],["هدف",r?.position?.target]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{num(v as number|undefined)}</b></div>)}</div>
-  <section className="tl-trades"><h2>معاملات این نماد</h2>{trades.length?<div className="tl-scroll"><table><thead><tr>{["ورود (تهران)","جهت","قیمت ورود","خروج","خالص (تتر)"].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>{trades.map(t=><tr key={t.opened}><td>{stamp(t.opened)}</td><td>{direction(t.side??"LONG")}</td><td>{num(t.entry)}</td><td>{t.exit===undefined?"باز":num(t.exit)}</td><td>{num(t.net)}</td></tr>)}</tbody></table></div>:<p>هنوز معامله‌ای برای این نماد ثبت نشده است.</p>}</section></aside></div></section>;
+  <TrendlineTradeHistory key={symbol} symbol={symbol}/></aside></div></section>;
 }
