@@ -72,7 +72,7 @@ class ExternalTests(unittest.TestCase):
 
     def test_old_or_far_external_does_not_displace_local(self):
         zones=[zone("resistance",48484,48851),
-               zone("resistance",49000,49200),
+               zone("resistance",49400,49500),
                zone("resistance",50774,51144,92,True,False,age=20),
                zone("resistance",61983,62231,92,True,True)]
         out=select_zones(zones,46499.2,450,"1h",1000*HOUR)
