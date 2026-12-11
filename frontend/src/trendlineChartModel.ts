@@ -36,3 +36,13 @@ export function mergeChartCandles(recent:Bar[],older:Bar[]):Bar[]{
   for(const b of [...older,...recent])if(b[0]>=cutoff&&b[0]<=last)rows.set(b[0],b);
   return [...rows.values()].sort((a,b)=>a[0]-b[0]).slice(-CHART_HISTORY_BARS);
 }
+
+// Five calendar days ending at the latest available hourly candle.
+export const DEFAULT_CHART_BARS=120;
+export function chartVisibleRange(bars:Bar[],requested:number|"all"){
+  const n=bars.length;
+  if(!n)return null;
+  const cutoff=bars[n-1][0]-(DEFAULT_CHART_BARS-1)*3600000;
+  const first=requested===DEFAULT_CHART_BARS?bars.findIndex(b=>b[0]>=cutoff):requested==="all"?0:Math.max(0,n-requested);
+  return {from:Math.max(0,first)-.5,to:n+4};
+}
