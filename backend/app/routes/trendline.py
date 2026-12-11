@@ -124,7 +124,7 @@ async def trade_history(symbol: str, page: int = Query(1, ge=1)):
                 total=total, page=page, pages=pages, page_size=TRADE_PAGE_SIZE)
 
 
-GLOBAL_TRADE_PAGE_SIZE=20
+GLOBAL_TRADE_PAGE_SIZE=TRADE_PAGE_SIZE
 
 
 def global_journal(book, status="all", query="", side="all", page=1):
