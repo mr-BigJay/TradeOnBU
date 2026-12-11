@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
-import { zoneOrigin, zoneSpan } from "./srZoneGeometry";
+import { zoneOrigin, zoneSpan, visiblePriceBounds, hourlyZoneVisible } from "./srZoneGeometry";
 import { apiFetch } from "./api";
 import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
 
 export type Bar=[number,number,number,number,number];
-export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[];tier?:string;state?:string;retests?:number;bos?:boolean;displacement_atr?:number;max_penetration?:number};
+export type Zone={kind:"support"|"resistance";low:number;high:number;center:number;score:number;touches:number;distance:number;flip:boolean;first:number;last:number;touch_times:number[];tier?:string;state?:string;retests?:number;bos?:boolean;displacement_atr?:number;max_penetration?:number;display_scope?:"local"|"context";display_reason?:"near"|"secondary"|"distance"};
 export const zoneColor=(z:Zone)=>z.kind==="support"?"#2dd4bf":"#f0788f";
 export const num=(n:number|undefined|null)=>n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:9});
 const utc=(ms:number)=>Math.floor(ms/1000) as UTCTimestamp;
@@ -17,12 +17,12 @@ function showRange(chart:IChartApi,length:number,count:number){
   const visible=Math.min(length,count);
   chart.timeScale().setVisibleLogicalRange({from:length-visible-.5,to:length-1+Math.max(8,visible/3)});
 }
-function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean;bars:Bar[];heatBands:HeatBand[]}){
+function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean;bars:Bar[];heatBands:HeatBand[];frame:string;showContext:boolean}){
   let redraw=()=>{};
   const renderer:ISeriesPrimitivePaneRenderer={
     draw(target){
       target.useMediaCoordinateSpace(({context:ctx,mediaSize:size})=>{
-        const {zones,show,bars,heatBands}=get();if(!bars.length||(!show&&!heatBands.length))return;
+        const {zones,show,bars,heatBands,frame,showContext}=get();if(!bars.length||(!show&&!heatBands.length))return;
         const scale=chart.timeScale(),last=scale.timeToCoordinate(utc(bars[bars.length-1][0]));
         if(last==null)return;
         const range=scale.getVisibleLogicalRange();
@@ -50,7 +50,9 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
           ctx.fillRect(span.start,top,span.end-span.start,bottom-top);
         }
         const labels:{y:number;text:string;color:string;start:number}[]=[];
+        const bounds=frame==="1h"?visiblePriceBounds(bars,range):null;
         for(const z of show?zones:[]){
+          if(frame==="1h"&&!hourlyZoneVisible(z,bounds,showContext))continue;
           const origin=zoneOrigin(bars,z);
           if(origin==null)continue;
           const span=zoneSpan(scale.timeToCoordinate(utc(origin)),last,size.width,spacing);
@@ -59,7 +61,7 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
           const high=series.priceToCoordinate(z.high),low=series.priceToCoordinate(z.low);
           if(high==null||low==null)continue;
           const top=Math.max(0,Math.min(high,low)),bottom=Math.min(size.height,Math.max(high,low));
-          if(bottom<top)continue;
+          if(bottom<=top)continue;
           const col=zoneColor(z),height=Math.max(1,bottom-top);
           // One continuous price band: subtle behind history, stronger
           // beyond the last bar. No full-width center lines or touch dots.
@@ -97,6 +99,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
   const host=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),seriesRef=useRef<ISeriesApi<"Candlestick">|null>(null);
   const overlayRef=useRef<ReturnType<typeof zoneOverlay>|null>(null),previous=useRef<Bar[]>([]);
   const [height,setHeight]=useState(480),[show,setShow]=useState(true),[hover,setHover]=useState<Bar|null>(null),[error,setError]=useState("");
+  const [showContext,setShowContext]=useState(false);
   const [showHeat,setShowHeat]=useState(true),[heatmap,setHeatmap]=useState<Heatmap|null>(null),[heatError,setHeatError]=useState("");
   const supported=symbol==="BTCUSDT";
   const currentHeat=heatmap?.symbol===symbol&&heatmap?.frame===frame?heatmap:null;
@@ -116,8 +119,8 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     void load();const timer=window.setInterval(load,60000);
     return()=>{active=false;window.clearInterval(timer);};
   },[supported,showHeat,symbol,frame]);
-  const latest=useRef(bars),overlayState=useRef({zones,show,bars,heatBands});
-  latest.current=bars;overlayState.current={zones,show,bars,heatBands};
+  const latest=useRef(bars),overlayState=useRef({zones,show,bars,heatBands,frame,showContext});
+  latest.current=bars;overlayState.current={zones,show,bars,heatBands,frame,showContext};
   useEffect(()=>{
     const el=host.current;if(!el)return;
     let chart:IChartApi|undefined,observer:ResizeObserver|undefined;
@@ -131,6 +134,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
       const series=chart.addCandlestickSeries({upColor:"#26a69a",downColor:"#ef5350",borderVisible:false,wickUpColor:"#26a69a",wickDownColor:"#ef5350"});
       chartRef.current=chart;seriesRef.current=series;
       const overlay=zoneOverlay(chart,series,()=>overlayState.current);overlayRef.current=overlay;series.attachPrimitive(overlay.primitive);
+      chart.timeScale().subscribeVisibleLogicalRangeChange(()=>overlay.refresh());
       chart.subscribeCrosshairMove(p=>setHover(typeof p.time==="number"?latest.current.find(b=>b[0]===Number(p.time)*1000)??null:null));
       observer=new ResizeObserver(()=>{if(el.clientWidth&&el.clientHeight)chart?.resize(el.clientWidth,el.clientHeight);});observer.observe(el);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -154,7 +158,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
   },[bars,frame]);
   useEffect(()=>{
     overlayRef.current?.refresh();
-  },[zones,show,frame,bars,heatBands]);
+  },[zones,show,frame,bars,heatBands,showContext]);
   const current=hover??bars[bars.length-1];
   const reset=()=>{if(chartRef.current)showRange(chartRef.current,bars.length,bars.length);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
   return <div className="tl-pro sr-pro">
@@ -169,6 +173,6 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     </div>}
     {!supported&&symbol&&<div className="sr-heat-controls"><small>هیت‌مپ فعلاً فقط برای BTCUSDT داده دارد.</small></div>}
     <div className="sr-chart-wrap" dir="ltr"><div className="tl-pro-chart sr-chart-host" ref={host} style={{height}} aria-label="TradingView Lightweight Charts"/>{!bars.length&&<div className="sr-chart-empty">در انتظار کندل معتبر</div>}</div>
-    <div className="tl-pro-bottom"><div>{(frame==="1h"?[60,120,360,720,2160]:[60,120,360,720]).map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n===2160?"90D":n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
+    <div className="tl-pro-bottom"><div>{(frame==="1h"?[60,120,360,720,2160]:[60,120,360,720]).map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n===2160?"90D":n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label>{frame==="1h"&&zones.some(z=>z.display_scope==="context")&&<label title="فقط در صورت قرار گرفتن در بازه قیمت کندل‌های قابل مشاهده"><input type="checkbox" checked={showContext} disabled={!show} onChange={e=>setShowContext(e.target.checked)}/> نواحی دور</label>}<a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
   </div>;
 }
