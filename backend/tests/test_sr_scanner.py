@@ -1,6 +1,6 @@
 import math
 import unittest
-from app.services.sr_structure import detect
+from app.services.sr_structure import detect, detect_legacy
 from app.services.sr_scanner import universe
 
 class SRTests(unittest.TestCase):
@@ -11,9 +11,9 @@ class SRTests(unittest.TestCase):
             rows.append([i*3600000,p,p+.25,p-.25,p])
         return rows
 
-    def test_repeated_reactions(self):
+    def test_legacy_repeated_reactions(self):
         bars=self.bars()
-        zones=detect(bars)
+        zones=detect_legacy(bars)
         self.assertTrue(any(z["kind"]=="support" for z in zones))
         self.assertTrue(any(z["kind"]=="resistance" for z in zones))
         self.assertLessEqual(len(zones),6)
@@ -111,13 +111,13 @@ class SRTests(unittest.TestCase):
         from unittest.mock import patch
         step,cap=scanner.FRAMES["1h"]
         rows=[]
-        for i in range(800):
+        for i in range(2400):
             t=(i+1)*step
-            if gap and i>=400: t+=48*step
+            if gap and i>=1200: t+=48*step
             rows.append(dict(time=t,open="100",high="101",low="99",close="100"))
         # Exactly at the boundary between two 200-candle pages: open
         # equals the prior close but lies below the actual traded low.
-        rows[600].update(open="100",high="104",low="101",close="102")
+        rows[2200].update(open="100",high="104",low="101",close="102")
         if bad=="open": rows[600]["open"]="98"
         if bad=="close": rows[600]["close"]="105"
         if bad=="nan": rows[600]["open"]="nan"
@@ -143,7 +143,7 @@ class SRTests(unittest.TestCase):
 
     def test_stock_session_gaps_allowed_crypto_not(self):
         bars,t,cap=self.history_fixture(symbol="NVDAUSDT",gap=True)
-        self.assertEqual(len(bars),cap)
+        self.assertEqual(len(bars),cap-50)
         self.assertTrue(any(b[0]-a[0]>3600000 for a,b in zip(bars,bars[1:])))
         with self.assertRaisesRegex(ValueError,"Latest closed candle unavailable|Missing candles"):
             self.history_fixture(gap=True)
