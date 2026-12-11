@@ -79,3 +79,6 @@ main.app-main.tl-main{max-width:1600px;margin-inline:auto;padding:clamp(10px,2vw
 .tl-journal-pagination button:disabled{opacity:.35;cursor:default}
 .tl-journal-pagination small{width:100%;text-align:center}
 .tl-journal p.tl-journal-warning{padding:8px;background:#392a21;color:#efc17d;border-radius:6px;margin-bottom:8px}
+
+/* Full-width all-symbol journal, scoped to trendline. */
+.tl-global-journal{margin-top:16px}.tl-global-journal header{flex-wrap:wrap}.tl-global-journal header small{display:block;color:var(--muted);font-size:.72rem;margin-top:5px}.tl-global-journal .tl-scroll{max-height:620px}.tl-global-journal .tl-global-note{font-size:.73rem;color:var(--muted);padding:12px 16px;line-height:1.75}.tl-global-journal .tl-journal-symbol{background:none;border:0;color:var(--mint);font:inherit;font-weight:bold;cursor:pointer}.tl-global-journal .tl-journal-symbol:hover{text-decoration:underline}.tl-journal-link{color:var(--mint);font-size:.8rem;text-decoration:none}.tl-journal-link:hover{text-decoration:underline}

@@ -122,3 +122,51 @@ async def trade_history(symbol: str, page: int = Query(1, ge=1)):
     return dict(symbol=symbol, position=current,
                 closed=closed[offset:offset+TRADE_PAGE_SIZE],
                 total=total, page=page, pages=pages, page_size=TRADE_PAGE_SIZE)
+
+
+GLOBAL_TRADE_PAGE_SIZE=20
+
+
+def global_journal(book, status="all", query="", side="all", page=1):
+    """Every retained paper trade, including symbols retired from the scanner."""
+    states=book.get("states", {})
+    rows=[]
+    for symbol,state in states.items():
+        p=state.get("position")
+        if p:
+            # No exchange fan-out. Mark and net are scan-time estimates only.
+            mark=state.get("mark")
+            if book.get("errors",{}).get(symbol):
+                mark=None
+            net=estimated_net(p,mark)
+            rows.append({**p,"symbol":symbol,"status":"open","net":net,
+                         "quote_price":mark if net is not None else None})
+        for trade in state.get("closed",[]):
+            rows.append({**trade,"symbol":symbol,"status":"closed"})
+    counts=dict(open=sum(t["status"]=="open" for t in rows),
+                closed=sum(t["status"]=="closed" for t in rows))
+    counts["all"]=len(rows)
+    query=query.strip().upper()
+    rows=[t for t in rows if (status=="all" or t["status"]==status)
+          and query in t["symbol"].upper()
+          and (side=="all" or t.get("side","LONG")==side)]
+    rows.sort(key=lambda t:(t.get("opened") or 0,t.get("ended") or 0,t["symbol"]),reverse=True)
+    total=len(rows)
+    pages=max(1,(total+GLOBAL_TRADE_PAGE_SIZE-1)//GLOBAL_TRADE_PAGE_SIZE)
+    page=min(max(1,page),pages)
+    offset=(page-1)*GLOBAL_TRADE_PAGE_SIZE
+    # Return only fields needed by the journal, not internal setup payloads.
+    fields=("symbol","status","side","opened","ended","entry","stop","target",
+            "exit","net","reason","quote_price")
+    items=[{k:t.get(k) for k in fields} for t in rows[offset:offset+GLOBAL_TRADE_PAGE_SIZE]]
+    return dict(ready=bool(book),items=items,counts=counts,total=total,page=page,
+                pages=pages,page_size=GLOBAL_TRADE_PAGE_SIZE,checked=book.get("checked"))
+
+
+@router.get("/api/gui/trendline/journal")
+def all_trades(status: str=Query("all",pattern="^(all|open|closed)$"),
+               query: str=Query("",max_length=40),
+               side: str=Query("all",pattern="^(all|LONG|SHORT)$"),
+               page: int=Query(1,ge=1)):
+    book=json.loads(BOOK.read_text()) if BOOK.exists() else {}
+    return global_journal(book,status,query,side,page)

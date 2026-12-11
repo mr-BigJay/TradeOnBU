@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
-import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
+import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
 type Drawing = {mode:"trend"|"horizontal"|"vertical";a:Point;b:Point};
@@ -133,7 +133,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const latest=useRef(report),previousBars=useRef<Bar[]>([]);
   // Keep the requested range across asynchronous backfill and resize. Manual
   // navigation opts out of this policy until another range button is selected.
-  const requestedRange=useRef<number|"all"|"manual">("all");
+  const requestedRange=useRef<number|"all"|"manual">(DEFAULT_CHART_BARS);
   const [visibleCount,setVisibleCount]=useState(0);
   const updateVisibleCount=()=>{
     const scale=chartRef.current?.timeScale(),n=previousBars.current.length;
@@ -144,8 +144,8 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const applyRequestedRange=()=>{
     const scale=chartRef.current?.timeScale(),n=previousBars.current.length,requested=requestedRange.current;
     if(!scale||!n||requested==="manual")return;
-    const count=requested==="all"?n:Math.min(n,requested);
-    scale.setVisibleLogicalRange({from:n-count-.5,to:n+4});
+    const range=chartVisibleRange(previousBars.current,requested);
+    if(range)scale.setVisibleLogicalRange(range);
     updateVisibleCount();
   };
   const selectRange=(range:number|"all")=>{requestedRange.current=range;applyRequestedRange();};
@@ -274,7 +274,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   },[report]);
   useEffect(()=>{overlayRef.current?.refresh();},[drawings,start,end,hover,mode,showBroken,showZones]);
   const choose=(m:Mode)=>{inputRef.current={...inputRef.current,mode:m,start:null,end:null};setMode(m);setStart(null);setEnd(null);setHover(null);};
-  const reset=()=>{selectRange("all");chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
+  const reset=()=>{selectRange(DEFAULT_CHART_BARS);chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
   const current=ohlc??bars[bars.length-1];
   return <div className="tl-pro">
     {error&&<p className="tl-pro-error" role="alert">خطای چارت حرفه‌ای: {error} — از چارت کلاسیک استفاده کنید.</p>}
@@ -295,7 +295,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       <div className="tl-pro-chart" ref={host} style={{height,cursor:mode==="cursor"?"default":"crosshair"}}/>
     </div>
     <div className="tl-pro-bottom">
-      <div>{[24,72,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>selectRange(n)}>{["1D","3D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={reset}>All</button></div>
+      <div>{[24,72,DEFAULT_CHART_BARS,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>selectRange(n)}>{["1D","3D","5D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={()=>selectRange("all")}>All</button></div>
       <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
