@@ -1,5 +1,6 @@
 """Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
+from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill
 from app.services import trendline_entry as entry8
 import json
 import logging
@@ -33,7 +34,7 @@ def observe_structure(state, bars):
     if state.get("observed_at", -1)>=bar.time_ms:
         return
     state["observed_at"] = bar.time_ms
-    events = [e for e in state.get("structural_breaks",[]) if e["time"]>=bar.time_ms-48*HOUR]
+    events = [e for e in state.get("structural_breaks",[]) if e["time"]>=bar.time_ms-STRUCTURAL_WINDOW]
     for e in events:
         z = e["zone"]
         center = projected(z["line"],bar.time_ms)
@@ -43,7 +44,7 @@ def observe_structure(state, bars):
         z = pending["zone"]
         if pending["first_close"]==prev.time_ms and outside(z,bar,z["kind"]):
             events.append(dict(pending,time=bar.time_ms,side="LONG" if z["kind"]=="HIGH" else "SHORT"))
-    state["structural_breaks"] = events[-96:]
+    state["structural_breaks"] = events
     probes = []
     for z in state.get("structural_watch",[]):
         if not outside(z,prev,z["kind"]) and outside(z,bar,z["kind"]):
@@ -81,8 +82,12 @@ def migrate_detector(state, history):
     # open positions and closed history are preserved exactly.
     if not state.get("position") and (previous_version in (4, 5) or (not valid and setup.get("engine")!=8)):
         state["setup"] = None
-    if previous_version != 7:
+    if previous_version not in (7,9):
         state.pop("breakout_probe", None)
+    state["structural_breaks"] = structural_backfill(history)
+    state["observed_at"] = history[-1].time_ms if history else -1
+    state.pop("structural_probes",None)
+    state.pop("structural_watch",None)
     refresh_zones(state, history)
     state["detector_version"] = DETECTOR_VERSION
 
@@ -200,7 +205,7 @@ COST = 0.0011  # Same per-side fee plus slippage assumption as the replay.
 STOCKS = "NVDA AAPL GOOGL MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JNJ ASML MU COST AMD NFLX PLTR INTC CSCO IBM AMAT QCOM CRM LRCX GS BA DIS DELL HOOD COIN MSTR".split()
 logger = logging.getLogger(__name__)
 _HISTORY_CACHE = {}
-HISTORY_CAP = LOOKBACK + 176
+HISTORY_CAP = LOOKBACK + STRUCTURAL_WINDOW//HOUR + 2
 # 175 recent candles plus enough 200-candle pages for the scan and replay buffer.
 MAX_HISTORY_PAGES = (HISTORY_CAP + 199) // 200 + 1
 
@@ -465,7 +470,7 @@ async def tick():
         if st.get("setup") and (not allow_entries or symbol not in active or now>st["setup"]["expires"]+180000):
             st["entry_cancel"] = dict(reason="expired" if now>st["setup"]["expires"] else "missed_close",time=now)
             st["setup"] = None
-        migrate_detector(st, bars[max(0,idx+1-LOOKBACK):idx+1])
+        migrate_detector(st, bars[:idx+1])
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
         st["candles"] = [[b.time_ms, b.open, b.high, b.low, b.close] for b in bars[-DISPLAY_BARS:]]

@@ -11,12 +11,12 @@ LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
 CLUSTER_GAP = 15
-LATER_TOUCH_SPAN = 25
+STRUCTURAL_WINDOW = 14*24*HOUR
 MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 2
 PRIMARY_SCORE_TOLERANCE = 12.0
 COLLINEAR_SCORE_TOLERANCE = 2.0
-DETECTOR_VERSION = 9
+DETECTOR_VERSION = 10
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -100,20 +100,30 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         body_violations += int(outer)
         if body_violations > max(2, (i-a+1)//25):
             return None
-        # Only the real-body edge can count as a touch; small penetration is allowed.
+        # Anchors remain body pivots. A wick may confirm a return after a clear excursion.
         delta = edge[i]-level
         contact = abs(delta) <= width or (width < delta <= 0.25*scale and not outer)
-        if contact:
+        wick = False
+        if not contact and delta < -width and excursion >= 2:
+            tip = sign*(bars[i].high if sign==1 else bars[i].low)
+            wick = (abs(tip-level)<=width and closes[i]<=level-2*width)
+            if wick:
+                delta = tip-level
+        if contact or wick:
             gap = i-previous_contact if previous_contact is not None else i+1
             previous_contact = i
             if not clusters:
-                clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
+                clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
             else:
                 last = clusters[-1]
-                required = MIN_SPAN if len(clusters) == 1 else LATER_TOUCH_SPAN
-                if (gap > CLUSTER_GAP and i-last["first"] >= required
-                        and excursion >= 2.0):
-                    clusters.append(dict(first=i,last=i,raw=1,errors=[abs(delta)]))
+                # Fast returns need stronger separation. A wick alone cannot
+                # split a cluster just because the previous candle was volatile.
+                required = 4 if excursion>=3 else 8 if excursion>=2.5 else 12
+                if gap>=required and excursion>=2:
+                    clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
+                elif wick:
+                    previous_contact = contacts[-1]
+                    continue
                 elif gap <= CLUSTER_GAP and i-last["first"] <= MAX_CLUSTER_SPAN:
                     last["last"] = i
                     last["raw"] += 1
@@ -168,7 +178,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 confirmed=any(min(x,y) >= 1.5 for x,y in zip(reactions,reactions[1:])),
                 clusters=[dict(first=bars[c["first"]].time_ms,
                                last=bars[c["last"]].time_ms,
-                               raw=c["raw"], reaction_atr=round(r,2))
+                               raw=c["raw"], wicks=c["wicks"], reaction_atr=round(r,2))
                           for c,r in zip(clusters,reactions)],
                 last_touch=bars[contacts[-1]].time_ms)
 
@@ -299,3 +309,58 @@ def best_zones(bars,previous=None,monitor=None):
     ranked=ranked_zones(bars,previous,monitor)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
+
+
+def structural_backfill(bars):
+    """Chart-only reconstruction. Validate each candidate strictly before its first close."""
+    if len(bars)<MIN_SPAN+17:
+        return []
+    cutoff = bars[-1].time_ms-STRUCTURAL_WINDOW
+    atr = atr_series(bars)
+    prefix = [0.]
+    for x in atr:
+        prefix.append(prefix[-1]+x)
+    events = []
+    for kind,sign in (("HIGH",1),("LOW",-1)):
+        edge = [sign*body_edge(c,kind) for c in bars]
+        opposite = [sign*(c.low if sign==1 else c.high) for c in bars]
+        closes = [sign*c.close for c in bars]
+        # Only radii already confirmed before the crossing are allowed below.
+        radii = {r:set(pivots(bars,atr,kind,r)) for r in (4,8,12)}
+        points = sorted(set.union(*radii.values()))
+        for j,b in enumerate(points):
+            for a in points[:j]:
+                if b-a<MIN_SPAN or edge[b]>=edge[a]:
+                    continue
+                scale = (prefix[b+1]-prefix[a])/(b-a+1)
+                elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
+                if scale<=0 or elapsed<=0:
+                    continue
+                slope = (edge[b]-edge[a])/elapsed
+                if not MIN_ANGLE<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
+                    continue
+                previous = False
+                for i in range(b+1,min(len(bars),a+LOOKBACK-11)):
+                    outer = closes[i]-edge[a]-slope*((bars[i].time_ms-bars[a].time_ms)/HOUR)>.15*scale
+                    if not (outer and previous):
+                        previous = outer
+                        continue
+                    first = i-1
+                    if bars[i].time_ms<cutoff or first-a<MIN_SPAN+5:
+                        break
+                    known = {k:max((r for r,pts in radii.items() if k in pts and k+r<first),default=0)
+                             for k in (a,b)}
+                    if not all(known.values()):
+                        break
+                    z = _evaluate(bars[:first],atr,kind,a,b,edge,opposite,closes,prefix,known)
+                    if z and z["confirmed"] and len(z["clusters"])>=3 and not outside(z,bars[first-1],kind):
+                        event = dict(zone=z,time=bars[i].time_ms,first_close=bars[first].time_ms,
+                                     side="LONG" if sign==1 else "SHORT",historical=True)
+                        for c in bars[i+1:]:
+                            level = projected(z["line"],c.time_ms)
+                            if c.low<=level+z["half_width"] and c.high>=level-z["half_width"]:
+                                event["retest"] = c.time_ms
+                                break
+                        events.append(event)
+                    break
+    return sorted(events,key=lambda e:e["time"])

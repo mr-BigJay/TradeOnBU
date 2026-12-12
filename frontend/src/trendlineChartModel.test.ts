@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { type Bar, type Zone, type Breakout, lineSamples, mergeChartCandles, CHART_HISTORY_BARS, measurement, snapPrice, displayedBreakouts, project } from "./trendlineChartModel";
+import { type ChartReport, type Bar, type Zone, type Breakout, lineSamples, mergeChartCandles, CHART_HISTORY_BARS, measurement, snapPrice, displayedBreakouts, project } from "./trendlineChartModel";
 const H=3600000;
 const bars:Bar[]=[[0,100,103,98,102],[H,102,105,100,104],[4*H,104,108,103,107],[5*H,107,110,106,109]];
 describe("read-only trendline chart geometry",()=>{
@@ -42,7 +42,7 @@ describe("90-day display history",()=>{
   });
 });
 
-import {structuralHistory} from "./trendlineChartModel";
+import {structuralHistory,structureKey,allStructures} from "./trendlineChartModel";
 it("keeps a strong three-contact retest separate from trade markers",()=>{
   const zone={line:[[0,110],[H,109]],clusters:[{},{},{}],score:80} as Zone;
   const first:Breakout={time:2*H,first_close:H,side:"LONG",zone,retest:4*H};
@@ -50,4 +50,14 @@ it("keeps a strong three-contact retest separate from trade markers",()=>{
     {...first,time:5*H,zone:{...zone,clusters:zone.clusters.slice(0,2)}}]};
   expect(structuralHistory(report)).toEqual([first]);
   expect(displayedBreakouts(report)).toEqual([]);
+});
+
+it("can select an older reconstructed break and drops it past 14 days",()=>{
+  const zone={line:[[0,110],[H,109]],clusters:[{},{},{}],score:84} as Zone;
+  const older:Breakout={time:2*H,first_close:H,side:"LONG",zone,historical:true};
+  const newer:Breakout={...older,time:335*H,first_close:334*H};
+  const report:ChartReport={candles:[[338*H,1,1,1,1]],structural_breaks:[older,newer]};
+  expect(structuralHistory(report)).toEqual([newer]);
+  expect(structuralHistory(report,structureKey(older))).toEqual([older]);
+  expect(allStructures({...report,candles:[[339*H,1,1,1,1]]})).toEqual([newer]);
 });
