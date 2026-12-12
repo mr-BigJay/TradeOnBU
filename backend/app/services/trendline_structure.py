@@ -16,7 +16,7 @@ MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 2
 PRIMARY_SCORE_TOLERANCE = 12.0
 COLLINEAR_SCORE_TOLERANCE = 2.0
-DETECTOR_VERSION = 6
+DETECTOR_VERSION = 7
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -165,7 +165,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                                  origin=round(origin_score,2),lifespan=round(lifespan_score,2),
                                  touches=round(touch_score,2),precision=round(precision,2),
                                  reaction=round(reaction_score,2)),
-                confirmed=all(r >= 1.5 for r in reactions[-2:]),
+                confirmed=any(min(x,y) >= 1.5 for x,y in zip(reactions,reactions[1:])),
                 clusters=[dict(first=bars[c["first"]].time_ms,
                                last=bars[c["last"]].time_ms,
                                raw=c["raw"], reaction_atr=round(r,2))
@@ -214,7 +214,7 @@ def outer_parent(parent,child,now):
     return min(diffs)>=-width and max(diffs)>width
 
 
-def rank_distinct(candidates,now):
+def rank_distinct(candidates,now,price=None):
     """Select a confirmed main structure plus at most one nonduplicate secondary."""
     ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["span"],z["last_touch"]),reverse=True)
     if not ordered:
@@ -236,6 +236,10 @@ def rank_distinct(candidates,now):
     if equivalent:
         main=max(equivalent+[main],key=lambda z:(-z["line"][0][0],z["span"],z["score"]))
     selected=[dict(main,role="PRIMARY")]
+    # Only the secondary rank trades structural points for proximity.
+    if price is not None:
+        ordered.sort(key=lambda z: z["score"] + min(12, z["span"]/10) - min(20, 6*abs(
+            projected(z["line"],now)-price)/max(z["atr"],1e-12)), reverse=True)
     for z in ordered:
         if z is main or not z["confirmed"]:
             continue
@@ -272,15 +276,12 @@ def ranked_zones(bars):
                 zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales)
                 if zone:
                     candidates.append(zone)
-        result[kind]=rank_distinct(candidates,bars[-1].time_ms)
+        result[kind]=rank_distinct(candidates,bars[-1].time_ms,bars[-1].close)
     return result
 
 
 def best_zones(bars):
-    """Compatibility: only primary is consumed by the existing breakout engine.
-
-    Alternatives are observational metadata, never independent trade triggers.
-    """
+    """Bundle each primary with its independently monitored secondary."""
     ranked=ranked_zones(bars)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
