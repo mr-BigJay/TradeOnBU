@@ -4,9 +4,11 @@ import logging
 import os
 import time
 from pathlib import Path
+from math import isfinite
 import httpx
 from app.services.sr_structure import detect
 from app.services.sr_active import VERSION
+from app.services.sr_market_cap import ALIASES, COINS, load as load_market_caps
 from app.domain.candles import Candle
 from app.domain.candle_quality import acceptable_prices, price_shape
 
@@ -25,25 +27,44 @@ GROUP_LIMIT=30
 CACHE={}
 logger=logging.getLogger(__name__)
 
-def universe(pairs,tickers):
+def universe(pairs,tickers,caps):
+    """Rank verified tradable crypto by circulating market cap, not turnover."""
     eligible={p["symbol"]:p for p in pairs if p.get("symbolStatus")=="OPEN" and p.get("quote")=="USDT" and p.get("base") not in STABLE | NON_CRYPTO}
-    rows=[]
+    crypto={}
+    stocks=[]
     for t in tickers:
         s=t["symbol"]
         if s not in eligible: continue
+        base=eligible[s]["base"]
         try:
-            turnover=float(t["quoteVol"])
             price=float(t["lastPrice"])
         except (ValueError,TypeError,KeyError): continue
-        if not (0<=turnover<float("inf") and 0<price<float("inf")): continue
-        rows.append(dict(symbol=s,group="stocks" if eligible[s]["base"] in STOCKS else "other",turnover=turnover,price=price))
-    rows.sort(key=lambda t:(-t["turnover"],t["symbol"]))
+        if not (isfinite(price) and price>0): continue
+        try:
+            turnover=float(t["quoteVol"])
+            if not (isfinite(turnover) and turnover>=0): turnover=None
+        except (ValueError,TypeError,KeyError): turnover=None
+        row=dict(symbol=s,price=price,turnover=turnover)
+        if base in STOCKS:
+            if turnover is not None:
+                stocks.append(dict(row,group="stocks",rank_basis="quote_turnover_24h"))
+            continue
+        canonical=ALIASES.get(base,base)
+        if canonical not in COINS: continue
+        cap=caps.get(canonical)
+        if cap is None or not isfinite(cap) or cap<=0: continue
+        candidate=dict(row,group="other",market_cap=cap,coin_id=COINS[canonical],
+                       rank_basis="market_cap_usd")
+        # Prefer the regular contract over a multiplier alias for the same coin.
+        old=crypto.get(canonical)
+        if old is None or (s!=canonical+"USDT",s)<(old["symbol"]!=canonical+"USDT",old["symbol"]):
+            crypto[canonical]=candidate
     selected=[]
-    for group in ("other","stocks"):
-        subset=[t for t in rows if t["group"]==group][:GROUP_LIMIT]
-        for i,t in enumerate(subset,1):
+    for subset in (sorted(crypto.values(),key=lambda t:(-t["market_cap"],t["symbol"])),
+                   sorted(stocks,key=lambda t:(-t["turnover"],t["symbol"]))):
+        for i,t in enumerate(subset[:GROUP_LIMIT],1):
             t["rank"]=i
-        selected.extend(subset)
+            selected.append(t)
     return selected
 
 def get(client,name,**params):
@@ -111,8 +132,11 @@ def save(report):
 
 def scan(client):
     now=int(time.time()*1000)
-    markets=universe(get(client,"trading_pairs"),get(client,"tickers"))
-    if not markets: raise ValueError("Empty ranked universe")
+    pairs=get(client,"trading_pairs")
+    tickers=get(client,"tickers")
+    if not pairs or not tickers: raise ValueError("Empty exchange market data")
+    caps,cap_status=load_market_caps(client,BOOK.parent/"market_caps.json",now//1000)
+    markets=universe(pairs,tickers,caps)
     active={m["symbol"] for m in markets}
     for key in list(CACHE):
         if key[0] not in active: del CACHE[key]
@@ -127,7 +151,8 @@ def scan(client):
     total=len(markets)*len(FRAMES)
     completed=0
     report=dict(model_version=VERSION,checked=previous.get("checked",0),ranked_at=now//1000,markets=markets,results=results,
-                ranking="24h quote turnover; separate top 30 non-stock and top 30 known equities",
+                ranking="CoinGecko circulating market cap USD for mapped crypto; separate equities by 24h quote turnover",
+                crypto_ranking=cap_status,
                 progress=dict(done=0,total=total,scanning=True))
     save(report)
     for m in markets:
