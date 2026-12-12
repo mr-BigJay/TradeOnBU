@@ -1,4 +1,7 @@
 """Read-only, authenticated snapshot from the isolated RangeBreak paper worker."""
+import time
+import httpx
+import math
 import json
 import os
 import stat
@@ -120,3 +123,40 @@ def report(response: Response, ema: bool = False):
         return {"state":"waiting","paper_only":True}
     except (ValueError,OSError):
         raise HTTPException(503,"خواندن گزارش RangeBreak ممکن نشد.")
+
+
+@router.get("/chart")
+async def position_chart(response: Response, portfolio: str, symbol: Symbol,
+                         side: Literal["LONG", "SHORT"], entry_time: int,
+                         ema: bool = False, latest: bool = False):
+    """Read only the selected paper position and shared Bitunix history."""
+    snapshot = report(response, ema)
+    account = next((p for p in snapshot.get("portfolios", []) if p["id"] == portfolio), None)
+    if not account or not any(
+        (p["symbol"], p["side"], p["entry_time"]) == (symbol, side, entry_time)
+        for p in account["positions"]
+    ):
+        raise HTTPException(404, "پوزیشن در گزارش باز نیست.")
+    step = account["tf"] * 60000
+    now = int(time.time() * 1000)
+    end = now if latest else min(now, entry_time + 140 * step)
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            result = await client.get("http://market-hub:8010/kline", params={
+                "symbol": symbol, "interval": f"{account['tf']//60}h",
+                "limit": 200, "endTime": end, "type": "LAST_PRICE",
+            })
+            result.raise_for_status()
+            body = result.json()
+            if body["code"] != 0:
+                raise ValueError
+            bars = sorted([[int(b["time"]), *(float(b[k]) for k in ("open","high","low","close"))]
+                           for b in body["data"]])
+            if not bars or len({b[0] for b in bars}) != len(bars) or any(
+                t % step or t >= end or not all(math.isfinite(x) and x > 0 for x in (o,h,l,c))
+                or not l <= c <= h for t,o,h,l,c in bars
+            ):
+                raise ValueError
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(503, "دریافت کندل از مرکز داده ممکن نشد.") from exc
+    return {"bars": bars, "older": entry_time + 140 * step < now}

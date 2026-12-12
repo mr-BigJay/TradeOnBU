@@ -76,3 +76,32 @@ def test_route_requires_session_and_is_read_only(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json() == {"state":"waiting","paper_only":True}
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.asyncio
+async def test_position_chart_scoped_to_open_trade(monkeypatch):
+    from app.routes import rangebreak_report as rb
+    from fastapi import Response, HTTPException
+    import httpx
+
+    step = 7200000
+    position = dict(symbol="ETHUSDT", side="SHORT", entry_time=step)
+    portfolio = dict(id="B-120-both", tf=120, positions=[position])
+    monkeypatch.setattr(rb, "report", lambda response, ema: {"portfolios": [portfolio] if not ema else []})
+
+    def handler(req):
+        assert req.url.host == "market-hub"
+        assert req.url.params["interval"] == "2h"
+        assert int(req.url.params["endTime"]) == 141 * step
+        bars = [dict(time=i*step, open="2", high="3", low="1", close="2") for i in [2,1]]
+        return httpx.Response(200, json=dict(code=0, data=bars))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(rb.httpx, "AsyncClient", lambda **kw: client)
+    params = dict(response=Response(), portfolio=portfolio["id"], **position)
+    for change in (dict(ema=True),dict(side="LONG"),dict(entry_time=0),dict(portfolio="A-120-both")):
+        with pytest.raises(HTTPException) as e:
+            await rb.position_chart(**(params | change))
+        assert e.value.status_code == 404
+    result = await rb.position_chart(**params)
+    assert result["older"] and result["bars"][0][0] == step

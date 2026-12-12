@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
+import { PositionChart } from "./RangeBreakChart";
 import "./rangeBreak.css";
 
-type Trade = {symbol:string; side:"LONG"|"SHORT"; entry_time:number; exit_time?:number; entry:number; sl:number; tp:number; exit?:number; mark?:number; net:number; reason?:string};
+export type Trade = {symbol:string; side:"LONG"|"SHORT"; entry_time:number; exit_time?:number; entry:number; sl:number; tp:number; exit?:number; mark?:number; net:number; reason?:string};
 type Portfolio = {id:string; mode:"A"|"B"; tf:60|120|240; direction:"both"|"long"|"short"; initial:number; booked:number; floating:number; equity:number; margin:number; trades:number; wins:number; win_rate:number|null; pf:number|null; positions:Trade[]; history:Trade[]};
 type Snapshot = {state:"waiting"|"ok"|"degraded"; timestamp?:number; paper_only:true; symbols?:{symbol:string;cursor:number|null;ready:boolean}[]; portfolios?:Portfolio[]};
 const amount = new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2,minimumFractionDigits:2});
@@ -12,10 +13,11 @@ const fmt = (v:number|null|undefined) => v == null ? "—" : amount.format(v);
 const tone = (v:number) => v>0?"rb-gain":v<0?"rb-loss":"";
 const dt = (ms:number) => new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"});
 
-function Rows({rows,history}:{rows:Trade[];history:boolean}) {
+const tradeKey=(r:Trade)=>[r.symbol,r.side,r.entry_time].join("-");
+function Rows({rows,history,selected,pick}:{rows:Trade[];history:boolean;selected?:Trade;pick:(r:Trade)=>void}) {
   if (!rows.length) return <p>موردی ثبت نشده است.</p>;
-  return <div className="rb-scroll"><table><thead><tr>{["ارز","جهت","زمان ورود","Entry","SL","TP",history?"خروج":"آخرین قیمت","سود / زیان",...(history?["علت خروج","زمان خروج"]:[])].map(h=><th key={h}>{h}</th>)}</tr></thead>
-  <tbody>{rows.map(r=><tr key={r.symbol+"-"+r.side+"-"+r.entry_time}><td><bdi>{r.symbol}</bdi></td><td><bdi>{r.side}</bdi></td><td>{dt(r.entry_time)}</td>
+  return <div className="rb-scroll"><table><thead><tr>{["نماد","جهت","زمان ورود","Entry","SL","TP",history?"خروج":"آخرین قیمت","سود / زیان",...(history?["علت خروج","زمان خروج"]:[])].map(h=><th key={h}>{h}</th>)}</tr></thead>
+  <tbody>{rows.map(r=><tr key={tradeKey(r)} className={history?"":r===selected?"rb-pick chosen":"rb-pick"} onClick={history?undefined:()=>pick(r)}><td>{history?<bdi>{r.symbol}</bdi>:<button className="rb-symbol-link" aria-pressed={r===selected} aria-label={`نمودار ${r.symbol} ${r.side}`}><bdi>{r.symbol}</bdi> ↗</button>}</td><td><bdi>{r.side}</bdi></td><td>{dt(r.entry_time)}</td>
     {[r.entry,r.sl,r.tp,history?r.exit:r.mark].map((v,i)=><td key={i}><bdi>{v==null?"—":price.format(v)}</bdi></td>)}
     <td className={tone(r.net)}><bdi>{fmt(r.net)}</bdi></td>{history&&<><td>{r.reason}</td><td>{r.exit_time==null?"—":dt(r.exit_time)}</td></>}</tr>)}</tbody></table></div>;
 }
@@ -53,6 +55,9 @@ function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void
   const online=!error&&fresh&&data?.state==="ok";
   const portfolios=data?.portfolios??[];
   const p=portfolios.find(x=>x.mode===mode&&x.tf===tf&&x.direction===direction);
+  const [key,setKey]=useState("");
+  const selected=p?.positions.find(r=>p.id+tradeKey(r)===key);
+  useEffect(()=>{setKey("")},[mode,tf,direction,history]);
   const pair=portfolios.filter(r=>r.tf===tf&&r.direction===direction);
   const symbols=data?.symbols??[];
   return <section className="rb-page" dir="rtl">
@@ -76,7 +81,9 @@ function RangeBreakReport({ema,setEma}:{ema:boolean;setEma:(value:boolean)=>void
       <label>جهت <select disabled={ema} value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="both">LONG + SHORT</option><option value="long">LONG</option><option value="short">SHORT</option></select></label></div>}
         {p ? <>
           <div className="rb-controls"><button aria-pressed={!history} onClick={()=>setHistory(false)}>پوزیشن‌های باز ({num.format(p.positions.length)})</button><button aria-pressed={history} onClick={()=>setHistory(true)}>۳۰ معامله آخر</button></div>
-          {!history && !p.positions.length ? <p>{ema?"در این حسابِ آزمون EMA50 پوزیشن بازی ثبت نشده است. ورود با شکست یک‌ساعته در جهت EMA50 چهارساعته بررسی می‌شود.":"این حسابِ بدون فیلتر EMA پوزیشن بازی ندارد."}</p> : <Rows rows={history?p.history:p.positions} history={history}/>}
+          {!history && selected && <PositionChart key={key} trade={selected} portfolio={p.id} tf={tf} ema={ema} close={()=>setKey("")}/>}
+          {!history && !selected && p.positions.length>0 && <p className="rb-muted">برای دیدن نمودار و نقطه ورود، روی ردیف پوزیشن بزن.</p>}
+          {!history && !p.positions.length ? <p>{ema?"در این حسابِ آزمون EMA50 پوزیشن بازی ثبت نشده است. ورود با شکست یک‌ساعته در جهت EMA50 چهارساعته بررسی می‌شود.":"این حسابِ بدون فیلتر EMA پوزیشن بازی ندارد."}</p> : <Rows rows={history?p.history:p.positions} history={history} selected={selected} pick={r=>setKey(p.id+tradeKey(r))}/>}
         </> : <p>در انتظار اطلاعات حساب</p>}
       </section>
     </div>
