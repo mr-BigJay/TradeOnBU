@@ -159,7 +159,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const [mode,setMode]=useState<Mode>("cursor"),[snap,setSnap]=useState(true),[height,setHeight]=useState(440);
   const [drawings,setDrawings]=useState<Drawing[]>(()=>loadDrawings(symbol));
   const [start,setStart]=useState<Point|null>(null),[end,setEnd]=useState<Point|null>(null),[hover,setHover]=useState<Point|null>(null);
-  const [showBroken,setShowBroken]=useState(true),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
+  const [showBroken,setShowBroken]=useState(false),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
   const inputRef=useRef({mode,snap,start,end});
   const overlayState=useRef<OverlayState>({report,drawings,start,finish:end??hover,mode,showBroken,showZones});
   latest.current=report;inputRef.current={mode,snap,start,end};
