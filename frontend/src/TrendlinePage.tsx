@@ -113,7 +113,7 @@ function CandleChart({report}:{report:Report}){
       {visible.map(([t,o,h,l,c])=>{const col=c>=o?"#44daba":"#f0788f";return <g key={t} stroke={col}><line x1={x(t)} x2={x(t)} y1={y(h)} y2={y(l)}/><line x1={x(t)} x2={x(t)} y1={y(o)} y2={y(c)+0.4} strokeWidth={candleWidth}/></g>;})}
       {zones.map(z=>{
         const s=Math.max(first,z.line[0][0]),a=value(s,z.line),b=value(last,z.line),w=z.half_width,col=z.kind==="HIGH"?"#a5a1ff":"#45ddba";
-        return <g key={`${z.kind}-${z.role??"PRIMARY"}`} stroke={col}>
+        return <g key={`${z.kind}-${z.role??"PRIMARY"}`} stroke={col} opacity={z.role==="SECONDARY"?0.5:1}>
           <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" strokeWidth=".8"/>
           <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray={z.role==="SECONDARY"?"4 5":undefined} strokeWidth="1.2"/>
           {z.clusters.filter(c=>c.last>=first&&c.last<=last).map(c=><circle key={c.first} cx={x(c.last)} cy={y(value(c.last,z.line))} r="3" fill={col} stroke="#101a28"/>)}
