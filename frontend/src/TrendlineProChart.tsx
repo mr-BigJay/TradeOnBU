@@ -73,10 +73,13 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             const col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
             for(const other of (z.alternatives??[]).slice(0,1)){
               if(!validLine(other.line))continue;
+              ctx.save();
+              ctx.globalAlpha *= 0.5;
               line(other.line,other.half_width,col,[3,5]);
               const last=bars[bars.length-1];
               const p=last&&point({time:last[0],price:project(other.line,last[0])});
               if(p)label(p,"Secondary · "+other.score,col);
+              ctx.restore();
             }
             line(z.line,z.half_width,col,z.confirmed?[]:[4,4]);
             for(const [time,price] of z.line){const p=point({time,price});if(p)dot(p,col);}
