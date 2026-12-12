@@ -96,7 +96,7 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
   return {primitive,refresh:()=>redraw()};
 }
 
-export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;bars:Bar[];zones:Zone[]}){
+export function SRChart({symbol,frame,bars,zones,position}:{position?:{entry:number;stop:number;target:number;side:string;time:number};symbol:string;frame:string;bars:Bar[];zones:Zone[]}){
   const host=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),seriesRef=useRef<ISeriesApi<"Candlestick">|null>(null);
   const overlayRef=useRef<ReturnType<typeof zoneOverlay>|null>(null),previous=useRef<Bar[]>([]);
   const [height,setHeight]=useState(480),[show,setShow]=useState(true),[hover,setHover]=useState<Bar|null>(null),[error,setError]=useState("");
@@ -160,6 +160,21 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
   useEffect(()=>{
     overlayRef.current?.refresh();
   },[zones,show,frame,bars,heatBands,showContext]);
+  useEffect(()=>{
+    const series=seriesRef.current;
+    if(!series||!position||frame!=="1h"||!bars.length)return;
+    const level=(price:number,color:string,title:string)=>series.createPriceLine({price,color,title,lineWidth:1,lineStyle:2,axisLabelVisible:true});
+    const lines=[level(position.entry,"#60a5fa","ENTRY"),level(position.stop,"#ef5350","SL"),level(position.target,"#26a69a","TP")];
+    const long=position.side==="LONG";
+    const time=position.time-3600000;
+    if(bars.some(b=>b[0]===time))series.setMarkers([{time:utc(time),position:long?"belowBar":"aboveBar",shape:long?"arrowUp":"arrowDown",color:long?"#26a69a":"#ef5350",text:position.side}]);
+    return ()=>{
+      if(seriesRef.current===series){
+        lines.forEach(line=>series.removePriceLine(line));
+        series.setMarkers([]);
+      }
+    };
+  },[position,frame,bars]);
   const current=hover??bars[bars.length-1];
   const reset=(count:number)=>{if(chartRef.current)showRange(chartRef.current,bars.length,count);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
   return <div className="tl-pro sr-pro">

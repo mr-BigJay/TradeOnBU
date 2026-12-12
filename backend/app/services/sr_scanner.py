@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 from app.services.sr_structure import detect
 from app.services.sr_active import VERSION
+from app.services import sr_paper
 from app.domain.candles import Candle
 from app.domain.candle_quality import acceptable_prices, price_shape
 
@@ -124,14 +125,26 @@ def scan(client):
     # Retain last successful data for surviving markets while rescanning.
     previous={}
     if BOOK.exists():
-        try: previous=json.loads(BOOK.read_text())
-        except (OSError,ValueError): pass
+        # Never overwrite an unreadable journal with an empty book.
+        previous=json.loads(BOOK.read_text())
+    paper=previous.get("paper",{})
+    for symbol,state in paper.items():
+        if symbol in active:
+            continue
+        state.update(waiting=[],watch=[])
+        if state.get("position"):
+            try:
+                bars=history(client,symbol,"1h",now)
+                paper[symbol]=sr_paper.update(state,bars,[])
+                paper[symbol].pop("error",None)
+            except Exception as exc:
+                state["error"]=str(exc)[:160]
     if previous.get("model_version")!=VERSION:
         previous={}
     results={m["symbol"]:dict(previous.get("results",{}).get(m["symbol"],{})) for m in markets}
     total=len(markets)*len(FRAMES)
     completed=0
-    report=dict(model_version=VERSION,checked=previous.get("checked",0),ranked_at=ranked_at,markets=markets,results=results,
+    report=dict(paper=paper,model_version=VERSION,checked=previous.get("checked",0),ranked_at=ranked_at,markets=markets,results=results,
                 ranking="USD market cap" if shared else "24h quote turnover; separate top 30 non-stock and top 30 known equities",
                 progress=dict(done=0,total=total,scanning=True))
     save(report)
@@ -140,8 +153,20 @@ def scan(client):
         for tf in FRAMES:
             try:
                 bars=history(client,s,tf,now)
-                results[s][tf]={"candles":bars,"zones":detect(bars,tf),"last_closed":bars[-1][0]+FRAMES[tf][0]}
+                closed=bars[-1][0]+FRAMES[tf][0]
+                old=results[s].get(tf,{})
+                zones=old["zones"] if old.get("candles")==bars else detect(bars,tf)
+                results[s][tf]={"candles":bars,"zones":zones,"last_closed":closed}
+                if tf=="1h":
+                    try:
+                        paper[s]=sr_paper.update(paper.get(s,{}),bars,zones)
+                        paper[s].pop("error",None)
+                    except Exception as exc:
+                        paper.setdefault(s,{})["error"]=str(exc)[:160]
+                        logger.exception("S/R paper update failed: %s",s)
             except Exception as exc:
+                if tf=="1h":
+                    paper.setdefault(s,{})["error"]=str(exc)[:160]
                 CACHE.pop((s,tf),None)
                 results[s][tf]={"error":str(exc)[:160],"candles":[],"zones":[]}
             completed+=1
