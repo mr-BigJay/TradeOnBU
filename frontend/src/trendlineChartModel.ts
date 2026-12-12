@@ -2,8 +2,8 @@ export type Bar = [number,number,number,number,number];
 export type Pair = [number,number];
 export type Zone = {line:Pair[];half_width:number;atr:number;angle:number;span:number;score:number;kind:"HIGH"|"LOW";confirmed:boolean;clusters:{first:number;last:number;raw:number;reaction_atr:number}[];last_touch:number;detector_version?:number;role?:"PRIMARY"|"SECONDARY"|"INTERNAL";origin_radius?:number;second_radius?:number;lifespan?:number;alternatives?:Zone[]};
 export type Point = {time:number;price:number};
-export type Breakout = {time:number;first_close:number;side:"LONG"|"SHORT";zone:Zone};
-export type ChartReport = {candles?:Bar[];zones?:{HIGH?:Zone|null;LOW?:Zone|null};position?:{engine?:number;side?:"LONG"|"SHORT";opened:number;entry:number;stop:number;target:number;line?:Pair[];zone?:Zone};setup?:{side?:"LONG"|"SHORT";line:Pair[];zone?:Zone;broken?:number;peak?:number;trough?:number};breakout_probe?:{first_close:number;kind?:"HIGH"|"LOW";zone:Zone};chart_breakouts?:Breakout[]};
+export type Breakout = {retest?:number;time:number;first_close:number;side:"LONG"|"SHORT";zone:Zone};
+export type ChartReport = {candles?:Bar[];zones?:{HIGH?:Zone|null;LOW?:Zone|null};position?:{engine?:number;side?:"LONG"|"SHORT";opened:number;entry:number;stop:number;target:number;line?:Pair[];zone?:Zone};setup?:{side?:"LONG"|"SHORT";line:Pair[];zone?:Zone;broken?:number;peak?:number;trough?:number};breakout_probe?:{first_close:number;kind?:"HIGH"|"LOW";zone:Zone};structural_breaks?:Breakout[];chart_breakouts?:Breakout[]};
 export function validLine(line:Pair[]|undefined):line is Pair[]{
   return !!line&&line.length===2&&line.every(p=>p.every(Number.isFinite))&&line[0][0]<line[1][0];
 }
@@ -45,4 +45,13 @@ export function chartVisibleRange(bars:Bar[],requested:number|"all"){
   const cutoff=bars[n-1][0]-(DEFAULT_CHART_BARS-1)*3600000;
   const first=requested===DEFAULT_CHART_BARS?bars.findIndex(b=>b[0]>=cutoff):requested==="all"?0:Math.max(0,n-requested);
   return {from:Math.max(0,first)-.5,to:n+4};
+}
+
+// Keep one recent, independently tested structure per side apart from actual trade signals.
+export function structuralHistory(report:ChartReport):Breakout[]{
+  const bars=report.candles??[],last=bars[bars.length-1]?.[0]??0;
+  const eligible=(report.structural_breaks??[]).filter(e=>e.time>=last-48*3600000&&
+    e.time<=last&&validLine(e.zone.line)&&e.zone.clusters.length>=3);
+  eligible.sort((a,b)=>Number(!!b.retest)-Number(!!a.retest)||b.time-a.time||b.zone.score-a.zone.score);
+  return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }

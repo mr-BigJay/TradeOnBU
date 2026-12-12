@@ -25,8 +25,41 @@ def candidate(bars, kind):
     return zone["line"] if zone else None
 
 
+def observe_structure(state, bars):
+    """Freeze first closes independently from paper positions, eligibility and setup state."""
+    if len(bars)<2:
+        return
+    prev, bar = bars[-2:]
+    if state.get("observed_at", -1)>=bar.time_ms:
+        return
+    state["observed_at"] = bar.time_ms
+    events = [e for e in state.get("structural_breaks",[]) if e["time"]>=bar.time_ms-48*HOUR]
+    for e in events:
+        z = e["zone"]
+        center = projected(z["line"],bar.time_ms)
+        if "retest" not in e and bar.low<=center+z["half_width"] and bar.high>=center-z["half_width"]:
+            e["retest"] = bar.time_ms
+    for pending in state.get("structural_probes",[]):
+        z = pending["zone"]
+        if pending["first_close"]==prev.time_ms and outside(z,bar,z["kind"]):
+            events.append(dict(pending,time=bar.time_ms,side="LONG" if z["kind"]=="HIGH" else "SHORT"))
+    state["structural_breaks"] = events[-96:]
+    probes = []
+    for z in state.get("structural_watch",[]):
+        if not outside(z,prev,z["kind"]) and outside(z,bar,z["kind"]):
+            probes.append(dict(first_close=bar.time_ms,zone=z))
+    state["structural_probes"] = probes
+
+
 def refresh_zones(state, bars):
-    zones = best_zones(bars)
+    observe_structure(state,bars)
+    monitor = []
+    zones = best_zones(bars,state.get("zones"),monitor)
+    for primary in zones.values():
+        if primary and primary["confirmed"]:
+            monitor.extend([primary,*primary.get("alternatives",[])])
+    unique = {(z["kind"],tuple(map(tuple,z["line"]))):z for z in monitor if "kind" in z}
+    state["structural_watch"] = [{k:v for k,v in z.items() if k!="alternatives"} for z in unique.values()]
     state["zones"] = zones
     state["lines"] = {kind: zone["line"] if zone else None for kind,zone in zones.items()}
     state["history_bars"] = min(len(bars), LOOKBACK)
@@ -46,9 +79,10 @@ def migrate_detector(state, history):
              and all(anchor[0] in available for anchor in anchors))
     # Old pending signals belong to the previous ranking policy. Existing
     # open positions and closed history are preserved exactly.
-    if not state.get("position") and (previous_version in (4, 5) or not valid):
+    if not state.get("position") and (previous_version in (4, 5) or (not valid and setup.get("engine")!=8)):
         state["setup"] = None
-    state.pop("breakout_probe", None)
+    if previous_version != 7:
+        state.pop("breakout_probe", None)
     refresh_zones(state, history)
     state["detector_version"] = DETECTOR_VERSION
 

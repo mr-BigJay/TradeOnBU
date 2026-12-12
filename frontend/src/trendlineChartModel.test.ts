@@ -41,3 +41,13 @@ describe("90-day display history",()=>{
     expect(mergeChartCandles(current,[[500*H,100,103,98,102],[1000*H,100,103,98,102]])).toHaveLength(2);
   });
 });
+
+import {structuralHistory} from "./trendlineChartModel";
+it("keeps a strong three-contact retest separate from trade markers",()=>{
+  const zone={line:[[0,110],[H,109]],clusters:[{},{},{}],score:80} as Zone;
+  const first:Breakout={time:2*H,first_close:H,side:"LONG",zone,retest:4*H};
+  const report={candles:bars,structural_breaks:[first,{...first,zone:{...zone,score:72}},
+    {...first,time:5*H,zone:{...zone,clusters:zone.clusters.slice(0,2)}}]};
+  expect(structuralHistory(report)).toEqual([first]);
+  expect(displayedBreakouts(report)).toEqual([]);
+});

@@ -16,7 +16,7 @@ MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 2
 PRIMARY_SCORE_TOLERANCE = 12.0
 COLLINEAR_SCORE_TOLERANCE = 2.0
-DETECTOR_VERSION = 7
+DETECTOR_VERSION = 9
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -214,7 +214,7 @@ def outer_parent(parent,child,now):
     return min(diffs)>=-width and max(diffs)>width
 
 
-def rank_distinct(candidates,now,price=None):
+def rank_distinct(candidates,now,price=None,previous=None):
     """Select a confirmed main structure plus at most one nonduplicate secondary."""
     ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["span"],z["last_touch"]),reverse=True)
     if not ordered:
@@ -238,8 +238,14 @@ def rank_distinct(candidates,now,price=None):
     selected=[dict(main,role="PRIMARY")]
     # Only the secondary rank trades structural points for proximity.
     if price is not None:
-        ordered.sort(key=lambda z: z["score"] + min(12, z["span"]/10) - min(20, 6*abs(
-            projected(z["line"],now)-price)/max(z["atr"],1e-12)), reverse=True)
+        def secondary_rank(z):
+            # Independent clusters only. Repeated candles inside a cluster carry no bonus.
+            extra = max(0,len(z.get("clusters", []))-2)
+            retained = any(old["line"]==z["line"] for old in (previous or {}).get("alternatives", []))
+            gap = abs(projected(z["line"],now)-price)/max(z["atr"],1e-12)
+            return (z["score"] + min(12,z["span"]/10) - min(20,6*gap)
+                    + min(8,4*extra) + (2 if retained and ((z["kind"]=="HIGH") == (price<=projected(z["line"],now))) else 0))
+        ordered.sort(key=secondary_rank, reverse=True)
     for z in ordered:
         if z is main or not z["confirmed"]:
             continue
@@ -251,7 +257,7 @@ def rank_distinct(candidates,now,price=None):
     return selected
 
 
-def ranked_zones(bars):
+def ranked_zones(bars, previous=None, monitor=None):
     """Rank distinct structures using only the supplied closed candle prefix."""
     bars=bars[-LOOKBACK:]
     result={"HIGH":[],"LOW":[]}
@@ -276,12 +282,20 @@ def ranked_zones(bars):
                 zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales)
                 if zone:
                     candidates.append(zone)
-        result[kind]=rank_distinct(candidates,bars[-1].time_ms,bars[-1].close)
+        result[kind]=rank_distinct(candidates,bars[-1].time_ms,bars[-1].close,
+                                   (previous or {}).get(kind))
+        if monitor is not None:
+            # Observation only. Include strong alternatives displaced by the two display slots.
+            for z in sorted(candidates,key=lambda x:(len(x["clusters"]),x["score"]),reverse=True):
+                if z["confirmed"] and len(z["clusters"])>=3:
+                    monitor.append(z)
+                    if sum(item["kind"]==kind for item in monitor)>=8:
+                        break
     return result
 
 
-def best_zones(bars):
+def best_zones(bars,previous=None,monitor=None):
     """Bundle each primary with its independently monitored secondary."""
-    ranked=ranked_zones(bars)
+    ranked=ranked_zones(bars,previous,monitor)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
