@@ -1,6 +1,8 @@
 """Private, single-worker Bitunix LAST_PRICE feed. No trading credentials."""
 
 import asyncio
+import csv
+import io
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 import json
@@ -29,6 +31,42 @@ DAYS = dict(zip(STEP, (30, 90, 90, 90, 183, 183, 365, 730)))
 SYMBOL = r"^[A-Z0-9]{1,24}USDT$"
 DAY = 86400
 log = logging.getLogger("uvicorn.error")
+
+
+CAP_FILES = (
+    ("https://companiesmarketcap.com/?download=csv", False),
+    (
+        "https://companiesmarketcap.com/etfs/largest-etfs-by-marketcap/?download=csv",
+        True,
+    ),
+)
+
+
+def parse_caps(raw, etf, bases):
+    if len(raw) > 8_000_000:
+        raise ValueError("Oversized cap file")
+    aliases = {
+        "BRK-B": "BRKB",
+        "005930.KS": "SAMSUNG",
+        "000660.KS": "SKHYNIX",
+        "TCEHY": "TENCENT",
+        "688825.SS": "CXMT",
+    }
+    if "GOOG" not in bases:
+        aliases["GOOG"] = "GOOGL"
+    rows = []
+    for item in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+        symbol = item["Symbol"].strip()
+        if not etf:
+            symbol = aliases.get(symbol, symbol)
+        if symbol not in bases or symbol not in (ETFS if etf else STOCKS):
+            continue
+        cap = float(item["marketcap"])
+        if math.isfinite(cap) and cap > 0:
+            rows.append(dict(symbol=symbol, isEtf=etf, marketCap=cap))
+    if not rows:
+        raise ValueError("No matching market caps")
+    return rows
 
 
 def rank(pairs, coins, stable_ids, securities):
@@ -108,8 +146,7 @@ class Hub:
 
     async def refresh(self):
         key = os.getenv("FMP_API_KEY")
-        if not key:
-            raise ValueError("Missing FMP_API_KEY")
+        pairs = await self.public("trading_pairs")
 
         async def markets(**params):
             r = await self.client.get(
@@ -122,31 +159,38 @@ class Hub:
             return r.json()
 
         securities = []
-        for etf in (True, False):
-            r = await self.client.get(
-                "https://financialmodelingprep.com/stable/company-screener",
-                params=dict(
-                    apikey=key,
-                    isEtf=str(etf).lower(),
-                    isActivelyTrading="true",
-                    marketCapMoreThan=1000000000,
-                    limit=10000,
-                    exchange="NASDAQ,NYSE,AMEX",
-                ),
-            )
-            r.raise_for_status()
-            batch = r.json()
-            if not isinstance(batch, list) or not any(
-                x.get("marketCap") for x in batch
-            ):
-                raise ValueError("Missing securities data")
-            securities.extend(dict(x, isEtf=etf) for x in batch)
+        if not key:
+            bases = {p["base"] for p in pairs if p.get("symbolStatus") == "OPEN"}
+            for url, etf in CAP_FILES:
+                r = await self.client.get(url, timeout=35)
+                r.raise_for_status()
+                securities.extend(parse_caps(r.content, etf, bases))
+        else:
+            for etf in (True, False):
+                r = await self.client.get(
+                    "https://financialmodelingprep.com/stable/company-screener",
+                    params=dict(
+                        apikey=key,
+                        isEtf=str(etf).lower(),
+                        isActivelyTrading="true",
+                        marketCapMoreThan=1000000000,
+                        limit=10000,
+                        exchange="NASDAQ,NYSE,AMEX",
+                    ),
+                )
+                r.raise_for_status()
+                batch = r.json()
+                if not isinstance(batch, list) or not any(
+                    x.get("marketCap") for x in batch
+                ):
+                    raise ValueError("Missing securities data")
+                securities.extend(dict(x, isEtf=etf) for x in batch)
         coins = await markets()
         stable = await markets(category="stablecoins")
         if not stable:
             raise ValueError("Missing stablecoin list")
         rows = rank(
-            await self.public("trading_pairs"),
+            pairs,
             coins,
             {c["id"] for c in stable},
             securities,
@@ -167,11 +211,7 @@ class Hub:
                 except Exception as exc:
                     retry = time.time() + 6 * 3600
                     # Never serialize request URLs containing credentials.
-                    self.error = (
-                        "FMP_API_KEY missing"
-                        if not os.getenv("FMP_API_KEY")
-                        else type(exc).__name__
-                    )
+                    self.error = type(exc).__name__
                     log.warning("Ranking unavailable: %s", self.error)
             with self.db:
                 for f, days in DAYS.items():
