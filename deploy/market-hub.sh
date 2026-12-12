@@ -5,10 +5,6 @@ cd "$(dirname "$0")/.."
 mode=${1:-check}
 [[ "$mode" == check || "$mode" == activate ]] || exit 2
 test -f .env
-if ! grep -Eq '^FMP_API_KEY=.+$' .env && [[ -z "${FMP_API_KEY:-}" ]]; then
-  echo 'Missing FMP_API_KEY in .env' >&2
-  exit 1
-fi
 docker compose up -d --no-deps --build --wait market-hub
 docker compose exec -T market-hub python -m app.services.market_preflight
 [[ "$mode" == activate ]] || exit 0

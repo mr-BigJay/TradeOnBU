@@ -16,3 +16,5 @@ NON_CRYPTO = set(
 )
 
 ETFS = NON_CRYPTO - set("XAU XAG NATGAS CL BZ COPPER XPT XPD PAXG XAUT".split())
+
+STOCKS.update("ABBV KO CVX".split())

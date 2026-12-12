@@ -32,19 +32,31 @@ def test_rank_excludes_stables_closed_and_duplicate_symbols():
 
 
 @pytest.mark.asyncio
-async def test_weekly_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_key", [False, True])
+async def test_weekly_restart(tmp_path, monkeypatch, with_key):
     pairs, coins, sec = fixtures()
 
     def handler(req):
         if "coingecko" in req.url.host:
             data = [{"id": "stable"}] if "category" in req.url.params else coins
+        elif req.url.host == "companiesmarketcap.com":
+            etf = "/etfs/" in req.url.path
+            return httpx.Response(
+                200,
+                text="Symbol,marketcap\n"
+                + "".join(
+                    f"{r['symbol']},{r['marketCap']}\n"
+                    for r in sec
+                    if r["isEtf"] == etf
+                ),
+            )
         elif "financialmodelingprep" in req.url.host:
             data = [s for s in sec if s["isEtf"] == (req.url.params["isEtf"] == "true")]
         else:
             data = {"code": 0, "data": pairs}
         return httpx.Response(200, json=data)
 
-    monkeypatch.setenv("FMP_API_KEY", "fake")
+    monkeypatch.setenv("FMP_API_KEY", "fake" if with_key else "")
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         hub = h.Hub(tmp_path / "data", client)
         await hub.refresh()
@@ -112,3 +124,14 @@ async def test_routes(tmp_path, monkeypatch):
         assert (await client.get("/status")).json()["healthy"] is False
         assert (await client.post("/kline")).status_code == 405
     hub.db.close()
+
+
+def test_no_key_cap_validation():
+    with pytest.raises(ValueError):
+        h.parse_caps(b"<html>error</html>", True, {"SPY"})
+    with pytest.raises(ValueError):
+        h.parse_caps(b"Symbol,marketcap\nSPY,nan", True, {"SPY"})
+    assert (
+        h.parse_caps(b"Symbol,marketcap\nGOOG,100", False, {"GOOGL"})[0]["symbol"]
+        == "GOOGL"
+    )
