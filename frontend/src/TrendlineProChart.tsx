@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
-import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts } from "./trendlineChartModel";
+import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts, structuralHistory } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
 type Drawing = {mode:"trend"|"horizontal"|"vertical";a:Point;b:Point};
@@ -26,7 +26,7 @@ function loadDrawings(symbol:string):Drawing[]{
     return Array.isArray(value)?value.filter((d:Drawing)=>["trend","horizontal","vertical"].includes(d?.mode)&&[d.a,d.b].every(p=>p&&Number.isFinite(p.time)&&Number.isFinite(p.price))).slice(-50):[];
   }catch{return [];}
 }
-type OverlayState={report:ChartReport;drawings:Drawing[];start:Point|null;finish:Point|null;mode:Mode;showBroken:boolean;showZones:boolean};
+type OverlayState={report:ChartReport;drawings:Drawing[];start:Point|null;finish:Point|null;mode:Mode;showStructure:boolean;showBroken:boolean;showZones:boolean};
 function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>OverlayState){
   let redraw=()=>{};
   const point=(p:Point):XY|null=>{
@@ -76,6 +76,9 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
               ctx.save();
               ctx.globalAlpha *= 0.5;
               line(other.line,other.half_width,col,[3,5]);
+              for(const c of other.clusters){
+                const p=point({time:c.last,price:project(other.line,c.last)});if(p)dot(p,col);
+              }
               const last=bars[bars.length-1];
               const p=last&&point({time:last[0],price:project(other.line,last[0])});
               if(p)label(p,"Secondary · "+other.score,col);
@@ -86,6 +89,21 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             for(const c of z.clusters){
               const p=point({time:c.last,price:project(z.line,c.last)});if(p)dot(p,col);
             }
+          }
+        }
+        if(state.showZones&&state.showStructure){
+          for(const e of structuralHistory(r)){
+            const z=e.zone,col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
+            ctx.save();
+            ctx.globalAlpha*=.7;
+            line(z.line,z.half_width,col,[7,5]);
+            for(const c of z.clusters){
+              const p=point({time:c.last,price:project(z.line,c.last)});if(p)dot(p,col);
+            }
+            const t=e.retest??e.time;
+            const p=point({time:t,price:project(z.line,t)});
+            if(p){dot(p,col);label(p,(e.retest?"Retest":"Broken")+" · "+z.clusters.length,col);}
+            ctx.restore();
           }
         }
         const selected=r.position?.line??r.setup?.line;
@@ -162,11 +180,12 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const [mode,setMode]=useState<Mode>("cursor"),[snap,setSnap]=useState(true),[height,setHeight]=useState(440);
   const [drawings,setDrawings]=useState<Drawing[]>(()=>loadDrawings(symbol));
   const [start,setStart]=useState<Point|null>(null),[end,setEnd]=useState<Point|null>(null),[hover,setHover]=useState<Point|null>(null);
+  const [showStructure,setShowStructure]=useState(true);
   const [showBroken,setShowBroken]=useState(false),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
   const inputRef=useRef({mode,snap,start,end});
-  const overlayState=useRef<OverlayState>({report,drawings,start,finish:end??hover,mode,showBroken,showZones});
+  const overlayState=useRef<OverlayState>({report,drawings,start,finish:end??hover,mode,showStructure,showBroken,showZones});
   latest.current=report;inputRef.current={mode,snap,start,end};
-  overlayState.current={report,drawings,start,finish:end??hover,mode,showBroken,showZones};
+  overlayState.current={report,drawings,start,finish:end??hover,mode,showStructure,showBroken,showZones};
   const bars=report.candles??[];
   const result=mode==="measure"&&start&&(end??hover)?measurement(bars,start,(end??hover)!):null;
   useEffect(()=>{
@@ -283,7 +302,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       overlayRef.current?.refresh();
     }catch(e){setError(e instanceof Error?e.message:String(e));}
   },[report]);
-  useEffect(()=>{overlayRef.current?.refresh();},[drawings,start,end,hover,mode,showBroken,showZones]);
+  useEffect(()=>{overlayRef.current?.refresh();},[drawings,start,end,hover,mode,showStructure,showBroken,showZones]);
   const choose=(m:Mode)=>{inputRef.current={...inputRef.current,mode:m,start:null,end:null};setMode(m);setStart(null);setEnd(null);setHover(null);};
   const reset=()=>{selectRange(DEFAULT_CHART_BARS);chartRef.current?.priceScale("right").applyOptions({autoScale:true});choose("cursor");};
   const current=ohlc??bars[bars.length-1];
@@ -307,6 +326,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
     </div>
     <div className="tl-pro-bottom">
       <div>{[24,72,DEFAULT_CHART_BARS,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>selectRange(n)}>{["1D","3D","5D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={()=>selectRange("all")}>All</button></div>
+      <label title="شکست ساختاری با حداقل سه برخورد مستقل، حتی بدون ورود"><input type="checkbox" checked={showStructure} disabled={!showZones} onChange={e=>setShowStructure(e.target.checked)}/> ساختار شکسته · ۴۸ ساعت</label>
       <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
