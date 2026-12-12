@@ -277,7 +277,7 @@ class Hub:
                 else:
                     due[key] = now + 30000
 
-    async def page(self, s, f, n, end):
+    async def page(self, s, f, n, end, refresh=False):
         async with self.locks[s, f]:
             step = STEP[f]
             now = int(time.time() * 1000)
@@ -297,7 +297,7 @@ class Hub:
                 ):
                     self.counts["hits"] += 1
                     return cached[1][-n:]
-            elif end % step == 0:
+            elif not refresh and end % step == 0:
                 rows = self.db.execute(
                     "SELECT t,raw FROM bars WHERE s=? AND f=? AND t>=? AND t<? ORDER BY t",
                     (s, f, end - step * n, end),
@@ -415,11 +415,12 @@ async def kline(
     limit: int = Query(200, ge=1, le=200),
     endTime: int | None = Query(None, gt=0),
     type: str = "LAST_PRICE",
+    refresh: bool = False,
 ):
     if interval not in STEP or type != "LAST_PRICE":
         raise HTTPException(400, "Unsupported kline")
     try:
-        data = await hub.page(symbol, interval, limit, endTime)
+        data = await hub.page(symbol, interval, limit, endTime, refresh)
     except HTTPException:
         raise
     except Exception:

@@ -135,3 +135,48 @@ def test_no_key_cap_validation():
         h.parse_caps(b"Symbol,marketcap\nGOOG,100", False, {"GOOGL"})[0]["symbol"]
         == "GOOGL"
     )
+
+
+@pytest.mark.parametrize("permanent", [True, False])
+def test_preflight_refresh(monkeypatch, permanent, capsys):
+    from app.services import market_preflight as check
+
+    monkeypatch.setattr(check.time, "sleep", lambda n: None)
+    calls = []
+
+    def handler(req):
+        assert req.url.params["endTime"] == "240000"
+        calls.append(req.url.params.get("refresh"))
+        wrong = req.url.host == "localhost" and (permanent or "true" not in calls)
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": [
+                    dict(
+                        time=i * 60000,
+                        open=1,
+                        high=2,
+                        low=1,
+                        close=1,
+                        baseVol=2 if wrong else 1,
+                    )
+                    for i in (1, 2, 3)
+                ],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        args = (
+            client,
+            "http://localhost/",
+            dict(symbol="SPCXUSDT", interval="1m", endTime=240000, limit=3),
+            "stock",
+        )
+        if permanent:
+            with pytest.raises(SystemExit):
+                check.verify(*args)
+        else:
+            check.verify(*args)
+    assert "baseVol hub=2 exchange=1" in capsys.readouterr().out
+    assert calls.count("true") == (2 if permanent else 1)
