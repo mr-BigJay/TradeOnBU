@@ -3,7 +3,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -13,7 +13,7 @@ from app.routes.auth import require_dashboard_access
 router = APIRouter(prefix="/api/gui/rangebreak", dependencies=[Depends(require_dashboard_access)])
 REPORT = Path("/app/data/rangebreak-bitunix-report/status.json")
 MAX_BYTES = 1024 * 1024
-Symbol = Literal["BTCUSDT","ETHUSDT","BNBUSDT","XRPUSDT","SOLUSDT","TRXUSDT","HYPEUSDT","ZECUSDT","DOGEUSDT","LINKUSDT"]
+Symbol = Annotated[str, Field(pattern=r"^[A-Z0-9]{1,24}USDT$")]
 
 
 class Strict(BaseModel):
@@ -58,7 +58,7 @@ class Portfolio(Strict):
     wins: int = Field(ge=0)
     win_rate: float | None
     pf: float | None
-    positions: list[Position] = Field(max_length=20)
+    positions: list[Position] = Field(max_length=240)
     history: list[Deal] = Field(max_length=30)
 
 
@@ -74,7 +74,7 @@ class Snapshot(Strict):
     timestamp: int
     source: Literal["Bitunix Futures public klines (baseVol)"]
     paper_only: Literal[True]
-    symbols: list[SymbolHealth] = Field(min_length=10,max_length=10)
+    symbols: list[SymbolHealth] = Field(min_length=10,max_length=120)
     portfolios: list[Portfolio] = Field(min_length=18,max_length=18)
 
     @model_validator(mode="after")
@@ -82,7 +82,7 @@ class Snapshot(Strict):
         expected = {f"{m}-{t}-{d}" for m in ("A","B") for t in (60,120,240) for d in ("both","long","short")}
         if isinstance(self, EmaSnapshot):
             expected = {"A-60-both", "B-60-both"}
-        if {p.id for p in self.portfolios} != expected or len({s.symbol for s in self.symbols}) != 10:
+        if {p.id for p in self.portfolios} != expected or len({s.symbol for s in self.symbols}) != len(self.symbols):
             raise ValueError("duplicate or missing identities")
         for p in self.portfolios:
             if p.id != f"{p.mode}-{p.tf}-{p.direction}" or p.wins > p.trades:

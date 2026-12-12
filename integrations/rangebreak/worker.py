@@ -9,12 +9,16 @@ import math
 import os
 import sqlite3
 import ssl
+import re
 import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlencode
 
 SYMBOLS = tuple(s + "USDT" for s in ("BTC", "ETH", "BNB", "XRP", "SOL", "TRX", "HYPE", "ZEC", "DOGE", "LINK"))
+SHARED = os.getenv("MARKET_HUB") == "1"
+EQUITIES = set()
+ACTIVE = None
 FRAMES = (60, 120, 240)
 DIRECTIONS = {"both": (1, -1), "long": (1,), "short": (-1,)}
 MINUTE = 60_000
@@ -47,10 +51,16 @@ class RateLimited(Exception):
 
 
 def public_json(path, params=None):
-    """Fixed host/path, TLS verification, GET only, no redirects, no credentials."""
-    if path != "/api/v1/futures/market/kline":
+    """Private hub or verified Bitunix TLS. GET only, no redirects or credentials."""
+    if SHARED and path == "/universe":
+        pass
+    elif path != "/api/v1/futures/market/kline":
         raise ValueError("unapproved endpoint")
-    conn = http.client.HTTPSConnection("fapi.bitunix.com", timeout=15, context=ssl.create_default_context())
+    if SHARED:
+        path = "/"+path.rsplit("/",1)[1]
+        conn = http.client.HTTPConnection("market-hub",8010,timeout=15)
+    else:
+        conn = http.client.HTTPSConnection("fapi.bitunix.com", timeout=15, context=ssl.create_default_context())
     try:
         conn.request("GET", path + ("?" + urlencode(params) if params else ""),
                      headers={"Accept": "application/json", "User-Agent": "TradeOnBU-RangeBreak-Paper/2"})
@@ -93,6 +103,7 @@ def minute_rows(symbol, start, stop):
         raise ValueError("Bitunix API error")
     raw = obj.get("data")
     expected = 1 + (stop-start)//MINUTE
+    equity = symbol in EQUITIES
     if not isinstance(raw, list) or len(raw) != expected:
         raise CandleError(f"incomplete page start={start} expected={expected}")
     indexed = {}
@@ -101,12 +112,15 @@ def minute_rows(symbol, start, stop):
         if not str(stamp).isascii() or not str(stamp).isdigit() or len(str(stamp)) > 16:
             raise CandleError(f"invalid timestamp on page start={start}")
         t = int(stamp)
-        if t in indexed or not start-MINUTE <= t < stop or t % MINUTE:
+        if t in indexed or t >= stop or (not equity and t < start-MINUTE) or t % MINUTE:
             raise CandleError(f"duplicate or unexpected timestamp={t} page start={start}")
         indexed[t] = row
     result = []
     previous = None
-    for t in range(start-MINUTE, stop, MINUTE):
+    previous_time = None
+    for t in sorted(indexed) if equity else range(start-MINUTE, stop, MINUTE):
+        if equity and t < start-MINUTE:
+            continue
         row = indexed[t]
         try:
             o,h,l,c = (Decimal(str(row[k])) for k in ("open","high","low","close"))
@@ -120,12 +134,13 @@ def minute_rows(symbol, start, stop):
             v = volume(row.get("baseVol"))
         except ValueError:
             raise CandleError(f"invalid baseVol at time={t}") from None
-        if previous is not None:
+        if t >= start:
             if not l <= o <= h:
-                if o != previous:
+                if o != previous or previous_time != t-MINUTE:
                     raise CandleError(f"open outside range differs from previous close at time={t}")
                 o = min(h, max(l, o))
             result.append((t,float(o),float(h),float(l),float(c),str(v)))
+        previous_time = t
         previous = c
     return result
 
@@ -175,13 +190,18 @@ def append_bar(frame, tf, row):
         frame["partial"] = p
 
 
-def step(state, row):
+def step(state, row, enabled=True, equity=False):
     """One minute; signal/entry before exits, as in the historical A/B simulator."""
     t,o,h,l,c,n = row
+    if equity and t > state["cursor"]:
+        # Drop incomplete buckets across a break. Never insert synthetic minutes.
+        for frame in state["frames"].values():
+            frame["partial"] = None
+        state["cursor"] = t
     if t != state["cursor"]:
         raise ValueError("unexpected minute")
     candidates = {}
-    if t >= state["trade_after"]:
+    if enabled and t >= state["trade_after"]:
         for tf in FRAMES:
             if t % (tf*MINUTE) == 0:
                 bars = state["frames"][str(tf)]["bars"]
@@ -223,8 +243,13 @@ def step(state, row):
             closed.append((key, dict(p, exit_time=t, exit=ex, net=net, reason="SL" if hs else "TP")))
         state["positions"][key] = remaining
     for tf in FRAMES:
-        append_bar(state["frames"][str(tf)],tf,row)
-    if EMA_TRIAL and (t + MINUTE) % (240 * MINUTE) == 0:
+        frame = state["frames"][str(tf)]
+        if equity and frame["partial"] is None and t % (tf*MINUTE):
+            continue
+        append_bar(frame,tf,row)
+    if (EMA_TRIAL and (t + MINUTE) % (240 * MINUTE) == 0
+            and state["frames"]["240"]["bars"]
+            and state["frames"]["240"]["bars"][-1][0] == t+MINUTE-240*MINUTE):
         ema = state.get("ema50")
         if ema is None:
             seed = state.setdefault("ema_seed", [])
@@ -291,7 +316,7 @@ def view(symbol,p,mark=None):
 def report(db, now):
     states = {s:read_state(db,s) for s in SYMBOLS}
     symbols = [{"symbol":s,"cursor":p["cursor"] if p else None,
-                "ready":bool(p and (not EMA_TRIAL or p.get("ema50") is not None) and p["cursor"] >= p["trade_after"] and 0 <= now-p["cursor"] <= 180_000)}
+                "ready":bool(p and (not EMA_TRIAL or p.get("ema50") is not None) and p["cursor"] >= p["trade_after"] and 0 <= now-p.get("observed",p["cursor"]) <= 180_000)}
                for s,p in states.items()]
     portfolios = []
     for key,mode,tf,direction in PORTFOLIOS:
@@ -308,7 +333,7 @@ def report(db, now):
             booked=booked,floating=floating,equity=INITIAL+booked+floating,margin=len(positions)*MARGIN,
             trades=n,wins=w,win_rate=100*w/n if n else None,pf=profits/losses if losses else None,
             positions=positions,history=history))
-    return dict(schema=SCHEMA,state="ok" if all(s["ready"] for s in symbols) else "degraded",
+    return dict(schema=SCHEMA,state="ok" if (not SHARED or ACTIVE) and all(s["ready"] for s in symbols) else "degraded",
                 timestamp=now//1000,source=SOURCE,paper_only=True,
                 symbols=symbols,portfolios=portfolios)
 
@@ -336,6 +361,31 @@ def run():
         run_loop()
 
 
+def load_symbols(db, now):
+    global SYMBOLS, ACTIVE, EQUITIES
+    rows = public_json("/universe")["markets"]
+    ranked = [m["symbol"] for m in rows]
+    if (len(ranked)!=60 or len(set(ranked))!=60
+            or sum(m["group"]=="stocks" for m in rows)!=30
+            or not all(re.fullmatch(r"[A-Z0-9]{1,24}USDT",s) for s in ranked)):
+        raise ValueError("Invalid shared universe")
+    active = set(ranked)
+    equities = {m["symbol"] for m in rows if m["group"]=="stocks"}
+    for (s,) in db.execute("SELECT symbol FROM state").fetchall():
+        state = read_state(db,s)
+        if s not in active and any(state["positions"].values()):
+            ranked.append(s)
+            if state.get("equity"):
+                equities.add(s)
+        retired = s not in active
+        if retired != state.get("retired",False):
+            state["retired"] = retired
+            if not retired:
+                state["trade_after"] = (now//MINUTE+1)*MINUTE
+            save_state(db,s,state,[])
+    SYMBOLS, ACTIVE, EQUITIES = tuple(ranked),active,equities
+
+
 def run_loop():
     db = open_db(STATE_DIR/"rangebreak-bitunix.sqlite3")
     while True:
@@ -344,6 +394,19 @@ def run_loop():
             # Bitunix Kline uses exclusive UTC endTime. Host clock must be NTP-synced.
             now = int(time.time()*1000)
             stop = (now-5000)//MINUTE*MINUTE
+            if SHARED:
+                try:
+                    load_symbols(db,now)
+                except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):
+                    # An expired universe must not strand existing positions.
+                    global SYMBOLS, ACTIVE, EQUITIES
+                    saved = {s:read_state(db,s) for (s,) in db.execute("SELECT symbol FROM state")}
+                    if not saved:
+                        raise
+                    SYMBOLS = tuple(s for s,p in saved.items() if not p.get("retired") or any(p["positions"].values()))
+                    ACTIVE = set()
+                    EQUITIES = {s for s,p in saved.items() if p.get("equity")}
+                    print("Rank unavailable; exits only",flush=True)
             catching_up = False
             for symbol in SYMBOLS:
                 try:
@@ -351,6 +414,7 @@ def run_loop():
                     if state is None:
                         state = new_state(now)
                         save_state(db,symbol,state,[])
+                    state["equity"] = symbol in EQUITIES
                     start = state["cursor"]
                     end = min(stop,start+(PAGE_LIMIT-1)*MINUTE)
                     if end <= start:
@@ -359,7 +423,15 @@ def run_loop():
                     time.sleep(REQUEST_INTERVAL)
                     deals = []
                     for row in minute_rows(symbol,start,end):
-                        deals.extend(step(state,row))
+                        deals.extend(step(state,row,ACTIVE is None or symbol in ACTIVE,symbol in EQUITIES))
+                        state["observed"] = state["cursor"]
+                    if symbol in EQUITIES and state["cursor"] < end:
+                        # Keep the last minute retryable for exchange publication lag.
+                        bound = end-MINUTE if end==stop else end
+                        if bound > state["cursor"]:
+                            state["cursor"] = bound
+                            for frame in state["frames"].values():
+                                frame["partial"] = None
                     save_state(db,symbol,state,deals)
                     catching_up |= end < stop
                 except CandleError as exc:

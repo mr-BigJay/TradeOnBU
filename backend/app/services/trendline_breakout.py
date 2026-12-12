@@ -263,7 +263,22 @@ def process(book, symbol, bars, i, enabled, partial=False):
 async def tick():
     service = MarketDataService()
     book = json.loads(BOOK.read_text()) if BOOK.exists() else dict(balance=1000., states={}, updated=0)
-    if time()-book["updated"] >= 86400:
+    allow_entries = True
+    if os.getenv("MARKET_HUB") == "1":
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get("http://market-hub:8010/universe")
+                response.raise_for_status()
+                snapshot = response.json()
+            groups = {key:[m["symbol"] for m in snapshot["markets"] if m["group"]==group]
+                      for key,group in (("crypto","other"),("stocks","stocks"))}
+            book.update(groups=groups,updated=snapshot["stamp"])
+        except Exception:
+            if "groups" not in book:
+                raise
+            allow_entries = False
+            logger.exception("Ranking unavailable, managing existing positions only")
+    elif time()-book["updated"] >= 7*86400:
         try:
             groups = await rankings(service)
         except Exception:
@@ -336,12 +351,12 @@ async def tick():
         st["prices"] = [[b.time_ms,b.close] for b in bars[-DISPLAY_BARS:]]
     histories = dict(zip(tracked,results))
     for _,symbol,i in sorted(events):
-        process(book,symbol,histories[symbol],i,symbol in active)
+        process(book,symbol,histories[symbol],i,allow_entries and symbol in active)
     for symbol in sorted(forming):
         if symbol in book["errors"]:
             continue
         bars = histories[symbol] + [forming[symbol]]
-        process(book,symbol,bars,len(bars)-1,symbol in active,partial=True)
+        process(book,symbol,bars,len(bars)-1,allow_entries and symbol in active,partial=True)
     book["checked"] = int(time())
     save(BOOK,book)
 

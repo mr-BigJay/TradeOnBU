@@ -13,14 +13,7 @@ from app.domain.candle_quality import acceptable_prices, price_shape
 BOOK=Path(os.getenv("DATA_DIR","data"))/"sr-live"/"snapshot.json"
 BASE="https://fapi.bitunix.com/api/v1/futures/market/"
 FRAMES={"1h":(3600000,2160),"4h":(14400000,720),"1d":(86400000,365)}
-STABLE=set("USDT USDC DAI FDUSD USDE USDS USD1 TUSD PYUSD USDP BUSD USDD RLUSD GUSD USTC EURC".split())
-# Known equity contracts from the project; public pair metadata has no
-# documented asset class. Unknown symbols are not asserted to be crypto.
-STOCKS=set("NVDA AAPL GOOGL GOOG MSFT AMZN AVGO META TSLA TSM WMT LLY JPM V ORCL XOM JNJ ASML MU COST AMD NFLX PLTR INTC CSCO IBM AMAT QCOM CRM LRCX GS BA DIS DELL HOOD COIN MSTR CRCL HPE".split())
-# Additional listed stock perps reviewed against https://www.bitunix.com/tradfi
-# 2026-12-10; public trading_pairs does not expose an asset class.
-STOCKS.update("SNDK SKHYNIX SPCX ANT SKHY SAMSUNG NBIS BE BMNR MINIMAX NET ZHIPU COHR ZHONGJI MRVL IREN AXTI CRWV FRHC CBRS SOFI AAOI TENCENT MARA CXMT WDC UNITREE LITE MRNA ADBE SHAZ APP SMR STRC PANW SMCI TTWO USAR ASTS BABA BRKB GIGADEV CIEN GLW BNC RKLB STXX IONQ DJT CRDO BBX USDEX ARM CYPH UBER SNPS FWDI PENG XIAOMI ALAB LGELECTRONICS OXY NOW RDDT SONY SNOW VKTX ONDS TER KLAC BAC SAMSUNGEM GEV CRML NOK BYD HYUNDAI TXN AMC OKLO GTLB ACN FLNC HUT ZS CVNA PAYP RIVN ZM BSP GME MELI TEAM BOT CAT PYPL GPRO MP ANET HANMI NIO MDB PATH VST EBAY TEM UNH PFE IBKR DKNG NVO WEN BX POPMART PDD FUTU SECZ FLEX NAVER TWST NKE HD SHOP APLD RUM DDOG KUAISHOU RDW CEG NU INFQ SHEIN AMGN MCD QBTS MRK AKAM PEP AGPU MEITUAN MDT".split())
-NON_CRYPTO=set("XAU XAG NATGAS CL BZ COPPER XPT XPD PAXG XAUT SOXL SOXS KORU QQQ TQQQ MUU SNXX SPY SQQQ EWY NVDL UVXY DRAM CSOPSKHYNIX2L MSTU MVLL INTW CSOPSAMSUNG2L SKDD TBT RAM SOXX KSTR SKUU TSLL EWT TZA TMF ZCSH EWJ EWZS GDX AMDL SHLD IWM DAMD URNM NVD ANUU XLE LYTE ANDD EWZ BWET SMH BITO XBI ARTY IGV KODEX200".split())
+from app.services.market_assets import STABLE, STOCKS, NON_CRYPTO, ETFS
 GROUP_LIMIT=30
 CACHE={}
 logger=logging.getLogger(__name__)
@@ -49,7 +42,8 @@ def universe(pairs,tickers):
 def get(client,name,**params):
     # Conservative request pacing to leave headroom for existing workers.
     time.sleep(.5)
-    response=client.get(BASE+name,params=params)
+    endpoint = "http://market-hub:8010/" if os.getenv("MARKET_HUB")=="1" else BASE
+    response=client.get(endpoint+name,params=params)
     response.raise_for_status()
     payload=response.json()
     if payload.get("code")!=0 or not isinstance(payload.get("data"),list):
@@ -92,7 +86,7 @@ def history(client,symbol,frame,now):
             raise ValueError(f"Invalid OHLC at {b.time_ms}: O={b.open} H={b.high} L={b.low} C={b.close}")
     bars=raw[1:]
     if len(visible(bars))<90: raise ValueError("Insufficient history")
-    stock=symbol.endswith("USDT") and symbol[:-4] in STOCKS
+    stock=symbol.endswith("USDT") and symbol[:-4] in STOCKS | ETFS
     if not stock:
         if end-step!=bars[-1].time_ms: raise ValueError("Latest closed candle unavailable")
         if any(b.time_ms-a.time_ms!=step for a,b in zip(raw,raw[1:])):
@@ -111,7 +105,18 @@ def save(report):
 
 def scan(client):
     now=int(time.time()*1000)
-    markets=universe(get(client,"trading_pairs"),get(client,"tickers"))
+    ranked_at = now//1000
+    shared = os.getenv("MARKET_HUB")=="1"
+    if shared:
+        response = client.get("http://market-hub:8010/universe")
+        response.raise_for_status()
+        snapshot = response.json()
+        ranked_at = snapshot["stamp"]
+        prices = {t["symbol"]:t for t in get(client,"tickers")}
+        markets = [dict(m,price=float(prices[m["symbol"]]["lastPrice"]),
+                        turnover=float(prices[m["symbol"]]["quoteVol"])) for m in snapshot["markets"]]
+    else:
+        markets=universe(get(client,"trading_pairs"),get(client,"tickers"))
     if not markets: raise ValueError("Empty ranked universe")
     active={m["symbol"] for m in markets}
     for key in list(CACHE):
@@ -126,8 +131,8 @@ def scan(client):
     results={m["symbol"]:dict(previous.get("results",{}).get(m["symbol"],{})) for m in markets}
     total=len(markets)*len(FRAMES)
     completed=0
-    report=dict(model_version=VERSION,checked=previous.get("checked",0),ranked_at=now//1000,markets=markets,results=results,
-                ranking="24h quote turnover; separate top 30 non-stock and top 30 known equities",
+    report=dict(model_version=VERSION,checked=previous.get("checked",0),ranked_at=ranked_at,markets=markets,results=results,
+                ranking="USD market cap" if shared else "24h quote turnover; separate top 30 non-stock and top 30 known equities",
                 progress=dict(done=0,total=total,scanning=True))
     save(report)
     for m in markets:

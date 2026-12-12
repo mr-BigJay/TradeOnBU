@@ -17,7 +17,7 @@ type Report = ChartReport & {ready:boolean;checked?:number;markets?:Market[];acc
 const direction=(s:Side|undefined|null)=>s?<strong dir="ltr" style={{color:s==="SHORT"?"#f0788f":"#45ddba"}}>{s}</strong>:null;
 const num=(n:number|undefined|null)=> n==null?"—":n.toLocaleString("en-US",{maximumSignificantDigits:7});
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
-const kinds = {all:"همه",crypto:"ارز دیجیتال",stocks:"سهام"};
+const kinds = {all:"همه",crypto:"ارز دیجیتال",stocks:"سهام و ETF"};
 function Spark({values}:{values:number[]}) {
   if(values.length<2)return <span>—</span>;
   const min=Math.min(...values), span=Math.max(...values)-min;
