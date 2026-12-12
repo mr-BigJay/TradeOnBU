@@ -1,8 +1,8 @@
-"""V1.8 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V1.9 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.8"
+VERSION="1.9"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 
@@ -142,6 +142,17 @@ def external_origins(bars):
     return output
 
 
+def broken(bars,start,stop,sign,distal,atr):
+    """Same close-based break for invalidation and role reversal."""
+    outside=0
+    for i in range(start,stop):
+        beyond=-sign*(bars[i][4]-distal)
+        outside=outside+1 if beyond>0 else 0
+        if outside>=2 or beyond>.35*atr:
+            return True
+    return False
+
+
 def lifecycle(bars,z):
     """Count retest episodes, not candles; invalidate and never resurrect."""
     s,lo,hi,atr=z["sign"],z["low"],z["high"],z["atr"]
@@ -149,12 +160,8 @@ def lifecycle(bars,z):
     proximal=hi if s==1 else lo
     start=z["origin"]+1
     # Invalidation is checked from origin, including departure candles.
-    outside=0
-    for b in bars[start:]:
-        beyond=-s*(b[4]-distal)
-        outside=outside+1 if beyond>0 else 0
-        if outside>=2 or beyond>.35*atr:
-            return dict(state="Invalidated",retests=[],deep=0,weak=0)
+    if broken(bars,start,len(bars),s,distal,atr):
+        return dict(state="Invalidated",retests=[],deep=0,weak=0)
     # First clean departure. Later return episodes must leave the band
     # for two candles before another touch can be counted.
     away=False
@@ -220,9 +227,7 @@ def is_flip(bars,z,origins):
         if min(old["high"],z["high"])<max(old["low"],z["low"]):
             continue
         edge=old["high"] if z["sign"]==1 else old["low"]
-        # An actual close beyond the old opposite zone before the new pivot.
-        if any(z["sign"]*(b[4]-edge)>.1*old["atr"]
-               for b in bars[old["confirmed"]+1:z["origin"]]):
+        if broken(bars,old["confirmed"]+1,z["origin"],old["sign"],edge,old["atr"]):
             return True
     return False
 
@@ -248,7 +253,7 @@ def detect_active(bars,frame="1h"):
     for z in origins:
         s,lo,hi=z["sign"],z["low"],z["high"]
         center=(lo+hi)/2
-        if s*(price-center)<0:
+        if s*(price-(lo if s==1 else hi))<0:
             continue
         life=lifecycle(bars,z)
         if life["state"] in ("Invalidated","Consumed","Weak"):

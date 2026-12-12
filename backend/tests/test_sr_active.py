@@ -91,3 +91,22 @@ class ActiveZoneTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class ZoneBoundaryTests(unittest.TestCase):
+    def test_isolated_small_close_does_not_flip(self):
+        old=origin()
+        new=dict(sign=1,low=109.5,high=110.2,origin=7)
+        bars=series([110,108,107,106,110.2,109,108,110])
+        self.assertFalse(is_flip(bars,new,[old]))
+        bars[5][4]=110.1
+        self.assertTrue(is_flip(bars,new,[old]))
+
+    def test_price_inside_distal_half_still_in_zone(self):
+        from unittest.mock import patch
+        bars=series([109]*99+[109.6])
+        z=dict(origin(),displacement=3,efficiency=.9,bos=True,structural=True)
+        with patch("app.services.sr_active.origin_candidates",return_value=[z]):
+            zones=detect_active(bars,"4h")
+        self.assertEqual(len(zones),1)
+        self.assertEqual(zones[0]["distance"],0)

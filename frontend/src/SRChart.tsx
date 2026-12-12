@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
+import { srWindow } from "./srWindow";
 import { zoneOrigin, zoneSpan, visiblePriceBounds, hourlyZoneVisible } from "./srZoneGeometry";
 import { apiFetch } from "./api";
 import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
@@ -147,7 +148,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
       const precision=Math.min(12,Math.max(2,...bars.flatMap(b=>b.slice(1).map(p=>{const [mantissa,exponent]=String(p).toLowerCase().split("e");return Math.max(0,(mantissa.split(".")[1]?.length??0)-Number(exponent??0));}))));
       series.applyOptions({priceFormat:{type:"price",precision,minMove:10**(-precision)}});
       series.setData(bars.map(([t,open,high,low,close])=>({time:utc(t),open,high,low,close})));
-      if(!old.length&&bars.length)showRange(chart,bars.length,bars.length);
+      if(!old.length&&bars.length)showRange(chart,bars.length,srWindow(frame));
       else if(range&&old.length&&bars.length){
         const shift=old.findIndex(b=>b[0]===bars[0][0]);
         if(shift>=0){const delta=range.to>=old.length-1?bars.length-old.length:-shift;chart.timeScale().setVisibleLogicalRange({from:range.from+delta,to:range.to+delta});}
@@ -160,7 +161,7 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     overlayRef.current?.refresh();
   },[zones,show,frame,bars,heatBands,showContext]);
   const current=hover??bars[bars.length-1];
-  const reset=()=>{if(chartRef.current)showRange(chartRef.current,bars.length,bars.length);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
+  const reset=(count:number)=>{if(chartRef.current)showRange(chartRef.current,bars.length,count);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
   return <div className="tl-pro sr-pro">
     {error&&<p className="tl-pro-error" role="alert">خطای نمودار: {error}</p>}
     <div className="tl-pro-top"><strong dir="ltr">{symbol} · {frame.toUpperCase()}</strong><span className="tl-pro-ohlc" dir="ltr">{current&&["O","H","L","C"].map((k,i)=><span key={k}>{k} {num(current[i+1])}</span>)}</span><label>ارتفاع <input type="range" min="300" max="800" step="20" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label></div>
@@ -173,6 +174,6 @@ export function SRChart({symbol,frame,bars,zones}:{symbol:string;frame:string;ba
     </div>}
     {!supported&&symbol&&<div className="sr-heat-controls"><small>هیت‌مپ فعلاً فقط برای BTCUSDT داده دارد.</small></div>}
     <div className="sr-chart-wrap" dir="ltr"><div className="tl-pro-chart sr-chart-host" ref={host} style={{height}} aria-label="TradingView Lightweight Charts"/>{!bars.length&&<div className="sr-chart-empty">در انتظار کندل معتبر</div>}</div>
-    <div className="tl-pro-bottom"><div>{(frame==="1h"?[60,120,360,720,2160]:[60,120,360,720]).map(n=><button type="button" key={n} disabled={!bars.length} onClick={()=>{if(chartRef.current)showRange(chartRef.current,bars.length,n);}}>{n===2160?"90D":n}</button>)}<button type="button" onClick={reset}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label>{frame==="1h"&&zones.some(z=>z.display_scope==="context")&&<label title="فقط در صورت قرار گرفتن در بازه قیمت کندل‌های قابل مشاهده"><input type="checkbox" checked={showContext} disabled={!show} onChange={e=>setShowContext(e.target.checked)}/> نواحی دور</label>}<a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
+    <div className="tl-pro-bottom"><div>{(frame==="1d"?[5,14,30,90,180]:[1,3,5,14,30,90]).map(days=><button type="button" key={days} disabled={!bars.length} onClick={()=>reset(srWindow(frame,days))}>{days}D</button>)}<button type="button" onClick={()=>reset(bars.length)}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label>{frame==="1h"&&zones.some(z=>z.display_scope==="context")&&<label title="فقط در صورت قرار گرفتن در بازه قیمت کندل‌های قابل مشاهده"><input type="checkbox" checked={showContext} disabled={!show} onChange={e=>setShowContext(e.target.checked)}/> نواحی دور</label>}<a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
   </div>;
 }
