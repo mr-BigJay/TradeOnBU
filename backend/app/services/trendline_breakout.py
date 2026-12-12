@@ -1,5 +1,6 @@
 """Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
+from app.services import trendline_entry as entry8
 import json
 import logging
 from copy import deepcopy
@@ -269,6 +270,77 @@ def process(book, symbol, bars, i, enabled, partial=False):
             del state["closed"][-len(added):]
 
 
+def v8_active(state):
+    return (state.get("position") or state.get("setup") or {}).get("engine")==8
+
+
+def hourly(book,symbol,bars,i,enabled):
+    state = book["states"][symbol]
+    if v8_active(state):
+        state.update(cursor=bars[i].time_ms,mark=bars[i].close)
+        refresh_zones(state,bars[max(0,i+1-LOOKBACK):i+1])
+        return
+    process(book,symbol,bars,i,enabled)
+    if state.get("setup"):
+        entry8.arm(state["setup"],bars[max(0,i-14):i+1])
+        state.pop("entry_cancel",None)
+
+
+def quarter(book,symbol,rows,i,enabled,mode="AB",partial=False):
+    state = book["states"][symbol]
+    p = state.get("position")
+    current = p or state.get("setup")
+    bar = rows[i]
+    if not v8_active(state) or bar.time_ms<current["next_bar"]:
+        return
+    if partial and not p:
+        return
+    state["mark"] = bar.close
+    if not partial:
+        current["next_bar"] = bar.time_ms+entry8.STEP
+    if p:
+        trade = entry8.exit_trade(p,bar)
+        if trade:
+            if partial:
+                trade["ended"] = int(time()*1000)
+            settle(book,trade)
+            state["closed"].append(trade)
+            state["position"] = None
+        return
+    if i<14:
+        raise ValueError("Insufficient ATR history")
+    trade,reason = entry8.decision(current,rows[max(0,i-24):i+1],mode)
+    if trade:
+        if not enabled:
+            reason = "missed_close"
+        elif account(book)["free"] < MARGIN+NOTIONAL*COST:
+            reason = "margin"
+        else:
+            book["balance"] -= NOTIONAL*COST
+            state["position"] = trade
+    if reason:
+        state["entry_cancel"] = dict(reason=reason,time=bar.time_ms+entry8.STEP)
+    if reason or trade:
+        state["setup"] = None
+
+
+async def execution_feed(service,symbol,start,now,crypto):
+    rows = {}
+    cursor = now
+    for _ in range(12):
+        page = await service._fetch_klines_window(symbol,"15m",200,end_time_ms=cursor)
+        earlier = [b for b in page if b.time_ms<cursor]
+        if not earlier:
+            break
+        rows.update({b.time_ms:b for b in earlier})
+        cursor = min(rows)
+        if cursor<=start and (len(earlier)<200 or sum(t<start for t in rows)>=15):
+            break
+    ordered = [rows[t] for t in sorted(rows)]
+    entry8.validate(ordered,start,now,crypto)
+    return ordered
+
+
 async def tick():
     service = MarketDataService()
     book = json.loads(BOOK.read_text()) if BOOK.exists() else dict(balance=1000., states={}, updated=0)
@@ -353,6 +425,12 @@ async def tick():
         if symbol in groups["crypto"] and any(b.time_ms-a.time_ms!=HOUR for a,b in zip(bars,bars[1:])):
             book["errors"][symbol] = "Missing crypto candle"
             continue
+        # Keep V7 positions intact. Never reinterpret legacy pending pivots.
+        if st.get("setup") and not v8_active(st):
+            st["setup"] = None
+        if st.get("setup") and (not allow_entries or symbol not in active or now>st["setup"]["expires"]+180000):
+            st["entry_cancel"] = dict(reason="expired" if now>st["setup"]["expires"] else "missed_close",time=now)
+            st["setup"] = None
         migrate_detector(st, bars[max(0,idx+1-LOOKBACK):idx+1])
         for i in range(idx+1,len(bars)):
             events.append((bars[i].time_ms,symbol,i))
@@ -360,9 +438,34 @@ async def tick():
         st["prices"] = [[b.time_ms,b.close] for b in bars[-DISPLAY_BARS:]]
     histories = dict(zip(tracked,results))
     for _,symbol,i in sorted(events):
-        process(book,symbol,histories[symbol],i,allow_entries and symbol in active)
+        hourly(book,symbol,histories[symbol],i,allow_entries and symbol in active)
+    async def load_quarters(symbol):
+        state = book["states"][symbol]
+        current = state.get("position") or state["setup"]
+        async with limit:
+            return await execution_feed(service,symbol,current["next_bar"],now,symbol in groups["crypto"])
+    executing = [s for s in tracked if v8_active(book["states"].get(s,{}))]
+    feeds = dict(zip(executing,await asyncio.gather(*(load_quarters(s) for s in executing),return_exceptions=True)))
+    quarters = []
+    for symbol,rows in feeds.items():
+        if isinstance(rows,BaseException):
+            book["errors"][symbol] = str(rows)[:160]
+            continue
+        st = book["states"][symbol]
+        start = (st.get("position") or st["setup"])["next_bar"]
+        if not st.get("position") and sum(b.time_ms<start for b in rows)<14:
+            book["errors"][symbol] = "Insufficient 15m warmup"
+            continue
+        quarters.extend((b.time_ms,symbol,i) for i,b in enumerate(rows) if b.time_ms>=start)
+    for t,symbol,i in sorted(quarters):
+        enabled = (allow_entries and symbol in active and symbol not in book["errors"]
+                   and 0 <= now-(t+entry8.STEP) <= 180000)
+        quarter(book,symbol,feeds[symbol],i,enabled,partial=t+entry8.STEP>now)
     for symbol in sorted(forming):
         if symbol in book["errors"]:
+            continue
+        if symbol in feeds:
+            book["states"][symbol]["mark"] = forming[symbol].close
             continue
         bars = histories[symbol] + [forming[symbol]]
         process(book,symbol,bars,len(bars)-1,allow_entries and symbol in active,partial=True)
