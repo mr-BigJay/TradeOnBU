@@ -85,7 +85,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 6
+    assert state["cursor"] == 123 and state["detector_version"] == 7
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -157,7 +157,7 @@ def test_v2_upgrade_revalidates_saved_pending_entries():
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 6
+        assert state["detector_version"] == 7
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -176,7 +176,7 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         state = dict(detector_version=3,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 6
+        assert state["detector_version"] == 7
         assert state["history_bars"] == 720
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
@@ -505,7 +505,7 @@ def test_quality_upgrade_preserves_open_trade_and_closed_history():
     state=dict(detector_version=5,position=None,closed=[{"net":5}],cursor=123,
                setup=pending,breakout_probe={"old":True},lines={})
     migrate_detector(state,bars)
-    assert state["detector_version"]==DETECTOR_VERSION==6
+    assert state["detector_version"]==DETECTOR_VERSION==7
     assert state["setup"] is None and "breakout_probe" not in state
     assert state["closed"]==[{"net":5}] and state["cursor"]==123
     pos={"entry":100,"side":"LONG","stop":95,"target":110}
@@ -545,3 +545,39 @@ def test_v6_rank_caps_each_direction_at_primary_plus_one():
         result = rank_distinct(zones, 100*HOUR)
         assert [z["role"] for z in result] == ["PRIMARY","SECONDARY"]
         assert [z["line"] for z in result] == [z["line"] for z in zones[:2]]
+
+
+def test_v7_secondary_survives_failed_primary_and_reranking(monkeypatch):
+    from app.services import trendline_breakout as worker
+    secondary = dict(line=[[0,20],[30*HOUR,18]],half_width=.25,confirmed=True,
+                     role="SECONDARY",score=80)
+    main = dict(secondary,line=[[0,21],[30*HOUR,19]],role="PRIMARY",
+                score=90,alternatives=[secondary])
+    state = dict(position=None,closed=[],zones={"HIGH":main})
+    monkeypatch.setattr(worker,"best_zones",lambda bars:{})
+    history = [Candle(17,18,16,17,i*HOUR) for i in range(31)]
+    first = Candle(17,21,16,20,31*HOUR)
+    advance(state,history,first)
+    assert not state.get("setup")
+    advance(state,history+[first],Candle(20,21,18,18.5,32*HOUR))
+    assert state["setup"]["zone"] == secondary
+    assert len(state["chart_breakouts"]) == 1
+
+
+def test_v7_third_touch_does_not_erase_two_established_reactions():
+    bars = structural_bars()
+    level = 100-.06*125
+    bars.append(Candle(level-.5,level,level-1,level-.5,125*HOUR))
+    zone = best_zones(bars)["HIGH"]
+    assert len(zone["clusters"]) == 3 and zone["confirmed"]
+
+
+def test_v7_secondary_prefers_nearby_structure_without_changing_primary():
+    from app.services.trendline_structure import rank_distinct
+    def zone(price,score):
+        return dict(line=[[0,price+2],[60*HOUR,price]],score=score,confirmed=True,
+                    lifespan=60,span=60,last_touch=60*HOUR,kind="HIGH",
+                    origin_radius=4,atr=1,half_width=.15)
+    candidates = [zone(110,95),zone(105,85),zone(101,80)]
+    selected = rank_distinct(candidates,60*HOUR,100)
+    assert [z["score"] for z in selected] == [95,80]

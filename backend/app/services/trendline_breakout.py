@@ -52,6 +52,15 @@ def migrate_detector(state, history):
     state["detector_version"] = DETECTOR_VERSION
 
 
+def strongest(matches):
+    """Stable order favors primary on same-side ties. Skip opposing ties."""
+    if not matches:
+        return []
+    score = max(p["zone"].get("score", 0) for p in matches)
+    best = [p for p in matches if p["zone"].get("score", 0) == score]
+    return best if len({p.get("kind", "HIGH") for p in best}) == 1 else []
+
+
 def advance(state, history, bar, allow_entry=True, scan=True):
     pos = state["position"]
     if pos:
@@ -110,9 +119,12 @@ def advance(state, history, bar, allow_entry=True, scan=True):
         if not state.get("setup") and not state["position"] and not setup and allow_entry:
             probe = state.pop("breakout_probe", None)
             if probe and history and history[-1].time_ms == probe["first_close"]:
-                zone = probe["zone"]
-                kind = probe.get("kind", "HIGH")  # Legacy probes were HIGH.
-                if outside(zone, bar, kind):
+                pending = [probe, *probe.get("others", [])]
+                matches = [p for p in pending if outside(p["zone"], bar, p.get("kind", "HIGH"))]
+                winners = strongest(matches)
+                if winners:
+                    zone = winners[0]["zone"]
+                    kind = winners[0].get("kind", "HIGH")
                     side = "LONG" if kind == "HIGH" else "SHORT"
                     state["setup"] = dict(broken=bar.time_ms, line=zone["line"],
                                           zone=zone, side=side)
@@ -126,19 +138,16 @@ def advance(state, history, bar, allow_entry=True, scan=True):
             if not state.get("setup"):
                 candidates = []
                 for kind in ("HIGH", "LOW"):
-                    zone = previous.get(kind)
-                    if (zone and zone["confirmed"] and history
-                            and not outside(zone, history[-1], kind)
-                            and outside(zone, bar, kind)):
-                        candidates.append((kind, zone))
-                # One pending setup / position per symbol as before. If both
-                # directions trigger, select the higher structural score;
-                # skip an exact tie rather than arbitrarily preferring a side.
-                candidates.sort(key=lambda item: item[1].get("score", 0), reverse=True)
-                if candidates and (len(candidates) == 1 or
-                        candidates[0][1].get("score", 0) > candidates[1][1].get("score", 0)):
-                    kind, zone = candidates[0]
-                    state["breakout_probe"] = dict(first_close=bar.time_ms, zone=zone, kind=kind)
+                    primary = previous.get(kind)
+                    if not primary:
+                        continue
+                    for zone in (primary, *primary.get("alternatives", [])[:1]):
+                        if (zone["confirmed"] and history
+                                and not outside(zone, history[-1], kind)
+                                and outside(zone, bar, kind)):
+                            candidates.append(dict(first_close=bar.time_ms, zone=zone, kind=kind))
+                if candidates:
+                    state["breakout_probe"] = dict(candidates[0], others=candidates[1:])
         else:
             state.pop("breakout_probe", None)
         if "chart_breakouts" in state:
