@@ -85,7 +85,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 5
+    assert state["cursor"] == 123 and state["detector_version"] == 6
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -157,7 +157,7 @@ def test_v2_upgrade_revalidates_saved_pending_entries():
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 5
+        assert state["detector_version"] == 6
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -176,7 +176,7 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         state = dict(detector_version=3,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 5
+        assert state["detector_version"] == 6
         assert state["history_bars"] == 720
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
@@ -457,7 +457,7 @@ def test_quality_detector_later_contacts_and_score():
                 bars.append(Candle(high-.5,high,high-1,high-.5,i*HOUR))
         atr=s.atr_series(bars)
         sign=1 if kind=="HIGH" else -1
-        edge=[sign*(b.high if sign==1 else b.low) for b in bars]
+        edge=[sign*s.body_edge(b,kind) for b in bars]
         opposite=[sign*(b.low if sign==1 else b.high) for b in bars]
         zone=s._evaluate(bars,atr,kind,20,75,edge,opposite,[sign*b.close for b in bars],
                          [0.]+list(accumulate(atr)),s.pivot_radii(bars,atr,kind))
@@ -492,9 +492,9 @@ def test_quality_ranking_prefers_outer_structure_and_deduplicates():
     unconfirmed=zone(65,138,57.95,59.5,99.,confirmed=False)
     ranked=s.rank_distinct([internal,duplicate,primary,stale_weak,unconfirmed],155*HOUR)
     assert ranked[0]["line"]==primary["line"]
-    assert ranked[1]["role"]=="INTERNAL"
+    assert ranked[1]["role"]=="SECONDARY"
     assert duplicate["line"] not in [r["line"] for r in ranked]
-    assert len(ranked)<=3 and all(r["confirmed"] for r in ranked)
+    assert len(ranked)==2 and all(r["confirmed"] for r in ranked)
     assert s.rank_distinct([internal,stale_weak],155*HOUR)[0]["line"]==internal["line"]
 
 
@@ -502,13 +502,46 @@ def test_quality_upgrade_preserves_open_trade_and_closed_history():
     from app.services.trendline_structure import DETECTOR_VERSION
     bars=structural_bars()
     pending={"zone":{"span":75,"line":[[20*HOUR,100],[95*HOUR,95]]}}
-    state=dict(detector_version=4,position=None,closed=[{"net":5}],cursor=123,
+    state=dict(detector_version=5,position=None,closed=[{"net":5}],cursor=123,
                setup=pending,breakout_probe={"old":True},lines={})
     migrate_detector(state,bars)
-    assert state["detector_version"]==DETECTOR_VERSION==5
+    assert state["detector_version"]==DETECTOR_VERSION==6
     assert state["setup"] is None and "breakout_probe" not in state
     assert state["closed"]==[{"net":5}] and state["cursor"]==123
     pos={"entry":100,"side":"LONG","stop":95,"target":110}
-    state=dict(detector_version=4,position=pos,closed=[{"net":5}],lines={})
+    state=dict(detector_version=5,position=pos,closed=[{"net":5}],lines={})
     migrate_detector(state,bars)
     assert state["position"] is pos and state["closed"]==[{"net":5}]
+
+
+def test_v6_body_edges_ignore_wick_only_touches():
+    from app.services.trendline_structure import body_edge, ranked_zones
+    for kind in ("HIGH", "LOW"):
+        bars = structural_bars(kind)
+        zone = best_zones(bars)[kind]
+        assert zone and zone["confirmed"]
+        by_time = {b.time_ms: b for b in bars}
+        for t, price in zone["line"]:
+            b = by_time[t]
+            assert price == body_edge(b, kind)
+            assert price != (b.high if kind == "HIGH" else b.low)
+        # Keep identical body geometry but reverse the candle colors.
+        flipped = [Candle(b.close,b.high,b.low,b.open,b.time_ms) for b in bars]
+        assert best_zones(flipped)[kind]["line"] == zone["line"]
+    # Wicks trace descending/ascending boundaries; all bodies are flat.
+    wick_only = [Candle(100, max(101,b.high+10), min(99,b.low-10), 100,b.time_ms)
+                 for b in structural_bars()]
+    assert ranked_zones(wick_only) == {"HIGH": [], "LOW": []}
+
+
+def test_v6_rank_caps_each_direction_at_primary_plus_one():
+    from app.services.trendline_structure import rank_distinct
+    for kind in ("HIGH", "LOW"):
+        sign = 1 if kind == "LOW" else -1
+        zones = [dict(line=[[20*HOUR,100+4*j],[80*HOUR,100+4*j+sign*3]],
+                      score=95-j,origin_radius=12,confirmed=True,kind=kind,
+                      half_width=.05,atr=1.,span=60,lifespan=60,last_touch=80*HOUR)
+                 for j in range(5)]
+        result = rank_distinct(zones, 100*HOUR)
+        assert [z["role"] for z in result] == ["PRIMARY","SECONDARY"]
+        assert [z["line"] for z in result] == [z["line"] for z in zones[:2]]
