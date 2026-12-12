@@ -45,7 +45,7 @@ def migrate_detector(state, history):
              and all(anchor[0] in available for anchor in anchors))
     # Old pending signals belong to the previous ranking policy. Existing
     # open positions and closed history are preserved exactly.
-    if not state.get("position") and (previous_version == 4 or not valid):
+    if not state.get("position") and (previous_version in (4, 5) or not valid):
         state["setup"] = None
     state.pop("breakout_probe", None)
     refresh_zones(state, history)

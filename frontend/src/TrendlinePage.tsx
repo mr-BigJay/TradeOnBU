@@ -45,7 +45,7 @@ function CandleChart({report}:{report:Report}){
   const clear=()=>{setStartPoint(null);setEndPoint(null);setHover(null);};
   const first=visible[0]?.[0]??0,last=visible[visible.length-1]?.[0]??0;
   const line=report.position?.line||report.setup?.line;
-  const zones=[report.zones?.HIGH,report.zones?.LOW].filter((z):z is Zone=>!!z&&z.line.length===2&&z.line[0][0]<z.line[1][0]&&z.line[0][0]<=last);
+  const zones=[report.zones?.HIGH,report.zones?.LOW].filter((z):z is Zone=>!!z).flatMap(z=>[z,...(z.alternatives??[]).slice(0,1).map(a=>({...a,role:"SECONDARY" as const}))]).filter(z=>z.line.length===2&&z.line[0][0]<z.line[1][0]&&z.line[0][0]<=last);
   const levels=report.position ? [[report.position.entry,"ورود","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] as const : [];
   const value=(t:number,l:Pair[])=>l[0][1]+(l[1][1]-l[0][1])*(t-l[0][0])/(l[1][0]-l[0][0]);
   const hasLine=!!line&&line.length===2&&line[0][0]<line[1][0]&&line[0][0]<=last;
@@ -113,9 +113,9 @@ function CandleChart({report}:{report:Report}){
       {visible.map(([t,o,h,l,c])=>{const col=c>=o?"#44daba":"#f0788f";return <g key={t} stroke={col}><line x1={x(t)} x2={x(t)} y1={y(h)} y2={y(l)}/><line x1={x(t)} x2={x(t)} y1={y(o)} y2={y(c)+0.4} strokeWidth={candleWidth}/></g>;})}
       {zones.map(z=>{
         const s=Math.max(first,z.line[0][0]),a=value(s,z.line),b=value(last,z.line),w=z.half_width,col=z.kind==="HIGH"?"#a5a1ff":"#45ddba";
-        return <g key={z.kind} stroke={col}>
+        return <g key={`${z.kind}-${z.role??"PRIMARY"}`} stroke={col}>
           <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" strokeWidth=".8"/>
-          <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray="4 3" strokeWidth="1.2"/>
+          <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray={z.role==="SECONDARY"?"4 5":undefined} strokeWidth="1.2"/>
           {z.clusters.filter(c=>c.last>=first&&c.last<=last).map(c=><circle key={c.first} cx={x(c.last)} cy={y(value(c.last,z.line))} r="3" fill={col} stroke="#101a28"/>)}
         </g>;
       })}
@@ -194,13 +194,13 @@ export function TrendlinePage(){
   <div className="tl-tools"><div>{Object.entries(kinds).map(([k,label])=><button type="button" aria-pressed={kind===k} key={k} onClick={()=>setKind(k as keyof typeof kinds)}>{label}</button>)}</div><input value={query} onChange={e=>setQuery(e.target.value)} aria-label="جست‌وجوی نماد" placeholder="جست‌وجوی نماد"/><select aria-label="مرحلهٔ ستاپ" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">همهٔ مراحل</option>{Object.entries(stages).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>
   <div className="tl-scroll"><table><thead><tr><th>نماد</th><th>قیمت · USDT</th><th>روند اخیر</th><th>مرحلهٔ ستاپ</th></tr></thead><tbody>{all.map(m=><tr key={m.symbol} className={symbol===m.symbol?"selected":""} onClick={()=>select(m.symbol)}><td><button className="tl-ticker" onClick={()=>select(m.symbol)}>{m.symbol.replace(/USDT$/,"")} <small>USDT</small></button></td><td dir="ltr">{num(m.mark)}</td><td><Spark values={m.series}/></td><td><span className={"tl-phase "+m.stage}>{stages[m.stage]} {direction(m.side)}</span></td></tr>)}</tbody></table>{!all.length&&<p className="tl-empty">{markets.length?"نمادی با این فیلتر پیدا نشد":"در انتظار دادهٔ بازارها"}</p>}</div></section>
   <aside className="tl-panel tl-chart-panel"><header><strong dir="ltr">{symbol}</strong><span>کندل یک‌ساعته</span><label className="tl-width-control">عرض چارت <input type="range" min="35" max="75" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header><div className="tl-quote"><b dir="ltr">{num(active?.mark)} <small>USDT</small></b><span>{active&&stages[active.stage]} {direction(r?.position?.side??r?.setup?.side??active?.side)}</span></div>
-  {r?<><div className="tl-chart-switch"><button type="button" aria-pressed={!pro} onClick={()=>setPro(false)}>چارت کلاسیک</button><button type="button" aria-pressed={pro} onClick={()=>setPro(true)}>چارت حرفه‌ای · TradingView</button></div>{pro?<TrendlineProChart key={symbol} symbol={symbol} report={r}/>:<CandleChart key={symbol} report={r}/>}<div className="tl-zone-info"><small>Structural {r.zones?.HIGH?.detector_version===5||r.zones?.LOW?.detector_version===5?"Detector V5 آزمایشی · Execution V2.3":"V2.3"} · {r.history_bars??0} کندل بررسی‌شده</small><small>تاریخچه نمایشی: {r.candles?.length??0} کندل از حداکثر {CHART_HISTORY_BARS} · {older?.symbol===symbol&&older.status==="loading"?"در حال دریافت تاریخچه قدیمی‌تر":older?.symbol===symbol&&older.status==="partial"?"بخشی از تاریخچه در دسترس نیست":"تا ۹۰ روز"}</small>
+  {r?<><div className="tl-chart-switch"><button type="button" aria-pressed={!pro} onClick={()=>setPro(false)}>چارت کلاسیک</button><button type="button" aria-pressed={pro} onClick={()=>setPro(true)}>چارت حرفه‌ای · TradingView</button></div>{pro?<TrendlineProChart key={symbol} symbol={symbol} report={r}/>:<CandleChart key={symbol} report={r}/>}<div className="tl-zone-info"><small>Structural {r.zones?.HIGH?.detector_version===6||r.zones?.LOW?.detector_version===6?"Detector V6 · Body edges · Execution V2.3":r.zones?.HIGH?.detector_version===5||r.zones?.LOW?.detector_version===5?"Detector V5 آزمایشی · Execution V2.3":"V2.3"} · {r.history_bars??0} کندل بررسی‌شده</small><small>تاریخچه نمایشی: {r.candles?.length??0} کندل از حداکثر {CHART_HISTORY_BARS} · {older?.symbol===symbol&&older.status==="loading"?"در حال دریافت تاریخچه قدیمی‌تر":older?.symbol===symbol&&older.status==="partial"?"بخشی از تاریخچه در دسترس نیست":"تا ۹۰ روز"}</small>
     {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
       <span dir="ltr">{z.score}/100 · {Math.abs(z.angle)}° · {z.span} bars · ±{num(z.half_width)} · {z.clusters.length} clusters</span>
       <small>واکنش خوشه‌ها (ATR): {z.clusters.map(c=>num(c.reaction_atr)).join(" / ")}</small>
-      {z.detector_version===5&&<small>ساختار اصلی · مقیاس پیوت‌ها: {z.origin_radius}/{z.second_radius} · عمر ساختار: {z.lifespan} کندل</small>}
-      {z.alternatives?.map((a,i)=><small key={i}>{a.role==="INTERNAL"?"داخلی":"ثانویه"} · {a.score}/100 · {a.span} کندل · {a.clusters.length} برخورد مستقل (فقط نمایش)</small>)}
+      {(z.detector_version??0)>=5&&<small>ساختار اصلی · مقیاس پیوت‌ها: {z.origin_radius}/{z.second_radius} · عمر ساختار: {z.lifespan} کندل</small>}
+      {z.alternatives?.slice(0,1).map((a,i)=><small key={i}>ثانویه · {a.score}/100 · {a.span} کندل · {a.clusters.length} برخورد مستقل (فقط نمایش)</small>)}
     </div>)}
     {!r.zones?.LOW&&!r.zones?.HIGH&&<small>ناحیه معتبر ساختاری پیدا نشد.</small>}
     </div></>:<p className="tl-empty">در حال دریافت چارت</p>}

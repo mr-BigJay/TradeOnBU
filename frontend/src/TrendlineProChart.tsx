@@ -71,12 +71,12 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
           for(const z of [r.zones?.HIGH,r.zones?.LOW]){
             if(!z||!validLine(z.line))continue;
             const col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
-            for(const other of z.alternatives??[]){
+            for(const other of (z.alternatives??[]).slice(0,1)){
               if(!validLine(other.line))continue;
-              line(other.line,other.half_width,other.role==="INTERNAL"?"#94a3b8":col,[3,5]);
+              line(other.line,other.half_width,col,[3,5]);
               const last=bars[bars.length-1];
               const p=last&&point({time:last[0],price:project(other.line,last[0])});
-              if(p)label(p,other.role==="INTERNAL"?"Internal · "+other.score:"Secondary · "+other.score,other.role==="INTERNAL"?"#94a3b8":col);
+              if(p)label(p,"Secondary · "+other.score,col);
             }
             line(z.line,z.half_width,col,z.confirmed?[]:[4,4]);
             for(const [time,price] of z.line){const p=point({time,price});if(p)dot(p,col);}
@@ -159,7 +159,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const [mode,setMode]=useState<Mode>("cursor"),[snap,setSnap]=useState(true),[height,setHeight]=useState(440);
   const [drawings,setDrawings]=useState<Drawing[]>(()=>loadDrawings(symbol));
   const [start,setStart]=useState<Point|null>(null),[end,setEnd]=useState<Point|null>(null),[hover,setHover]=useState<Point|null>(null);
-  const [showBroken,setShowBroken]=useState(true),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
+  const [showBroken,setShowBroken]=useState(false),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
   const inputRef=useRef({mode,snap,start,end});
   const overlayState=useRef<OverlayState>({report,drawings,start,finish:end??hover,mode,showBroken,showZones});
   latest.current=report;inputRef.current={mode,snap,start,end};
