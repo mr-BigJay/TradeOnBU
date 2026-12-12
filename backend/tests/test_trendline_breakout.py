@@ -85,7 +85,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 9
+    assert state["cursor"] == 123 and state["detector_version"] == 10
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -157,7 +157,7 @@ def test_v2_upgrade_revalidates_saved_pending_entries():
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 9
+        assert state["detector_version"] == 10
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -176,7 +176,7 @@ def test_v21_upgrade_drops_out_of_window_pending_anchor():
         state = dict(detector_version=3,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 9
+        assert state["detector_version"] == 10
         assert state["history_bars"] == 720
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
@@ -363,7 +363,7 @@ def test_chart_backfill_is_read_only_bounded_and_independent(tmp_path, monkeypat
     from app.services.trendline_breakout import HISTORY_CAP
     from app.services.trendline_structure import DISPLAY_BARS
     assert LOOKBACK == DISPLAY_BARS == 720
-    assert HISTORY_CAP == 896
+    assert HISTORY_CAP == LOOKBACK + 14*24 + 2
     assert route.CHART_HISTORY_BARS == 2160
     book = tmp_path / "paper.json"
     original = json.dumps({"states":{"BTCUSDT":{"candles":[[i*HOUR,100,101,99,100]
@@ -505,7 +505,7 @@ def test_quality_upgrade_preserves_open_trade_and_closed_history():
     state=dict(detector_version=5,position=None,closed=[{"net":5}],cursor=123,
                setup=pending,breakout_probe={"old":True},lines={})
     migrate_detector(state,bars)
-    assert state["detector_version"]==DETECTOR_VERSION==9
+    assert state["detector_version"]==DETECTOR_VERSION==10
     assert state["setup"] is None and "breakout_probe" not in state
     assert state["closed"]==[{"net":5}] and state["cursor"]==123
     pos={"entry":100,"side":"LONG","stop":95,"target":110}
@@ -602,6 +602,8 @@ def test_v9_records_break_and_retest_during_position_without_changing_execution(
     assert state["position"]=={"engine":8} and state["setup"] is None
     assert "chart_breakouts" not in state and "breakout_probe" not in state
     observe_structure(state,[bars[-1],Candle(90,91,89,90,52*HOUR)])
+    assert state["structural_breaks"]==[event]
+    observe_structure(state,[bars[-1],Candle(90,91,89,90,340*HOUR)])
     assert not state["structural_breaks"]
 
 
@@ -614,3 +616,28 @@ def test_v9_bonus_uses_independent_clusters_not_raw_candles():
     candidates=[zone(127,95,2,1),zone(102,83,2,24),zone(105,82,3,1)]
     main,other=rank_distinct(candidates,60*HOUR,100)
     assert main["score"]==95 and other["score"]==82
+
+
+def test_v10_rebuild_observes_rejection_wick_without_trading():
+    from app.services.trendline_structure import structural_backfill
+    bars=structural_bars()
+    # Strong return less than 25 bars after the second group.
+    i=114
+    level=100-.06*i
+    bars[i]=Candle(level-3.1,level-.5,level-4,level-3.5,i*HOUR)
+    zone=best_zones(bars)["HIGH"]
+    assert zone["clusters"][-1]["first"]==i*HOUR
+    assert zone["clusters"][-1]["wicks"]==1
+    assert all(t!=i*HOUR for t,_ in zone["line"])
+    bars.append(Candle(92,96,91,95,125*HOUR))
+    assert not structural_backfill(bars)
+    bars.append(Candle(95,96,94,95,126*HOUR))
+    events=structural_backfill(bars)
+    assert any(e["time"]==126*HOUR and e["side"]=="LONG" for e in events)
+    state=dict(detector_version=9,position=None,closed=[],setup=None,lines={})
+    migrate_detector(state,bars)
+    assert state["structural_breaks"]==events
+    assert not state["position"] and not state["setup"] and not state["closed"]
+    assert not state.get("breakout_probe") and not state.get("chart_breakouts")
+    migrate_detector(state,bars)
+    assert state["structural_breaks"]==events
