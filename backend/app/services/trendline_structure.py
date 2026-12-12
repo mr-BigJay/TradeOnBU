@@ -13,10 +13,10 @@ MIN_SPAN = 45
 CLUSTER_GAP = 15
 LATER_TOUCH_SPAN = 25
 MAX_CLUSTER_SPAN = 24
-MAX_RANKED_ZONES = 3
+MAX_RANKED_ZONES = 2
 PRIMARY_SCORE_TOLERANCE = 12.0
 COLLINEAR_SCORE_TOLERANCE = 2.0
-DETECTOR_VERSION = 5
+DETECTOR_VERSION = 6
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -41,9 +41,14 @@ def atr_series(bars, period=14):
     return result
 
 
+def body_edge(bar, kind):
+    """Price of the upper/lower real-body edge, independent of candle color."""
+    return max(bar.open, bar.close) if kind == "HIGH" else min(bar.open, bar.close)
+
+
 def pivots(bars, atr, kind, radius=4):
     sign = 1 if kind == "HIGH" else -1
-    edge = [sign*(b.high if sign == 1 else b.low) for b in bars]
+    edge = [sign*body_edge(b, kind) for b in bars]
     opposite = [sign*(b.low if sign == 1 else b.high) for b in bars]
     points = []
     for i in range(max(radius, 13), len(bars)-radius):
@@ -95,7 +100,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         body_violations += int(outer)
         if body_violations > max(2, (i-a+1)//25):
             return None
-        # A long wick is not a touch; small penetration is allowed.
+        # Only the real-body edge can count as a touch; small penetration is allowed.
         delta = edge[i]-level
         contact = abs(delta) <= width or (width < delta <= 0.25*scale and not outer)
         if contact:
@@ -210,7 +215,7 @@ def outer_parent(parent,child,now):
 
 
 def rank_distinct(candidates,now):
-    """Select a confirmed main structure plus at most two nonduplicate alternatives."""
+    """Select a confirmed main structure plus at most one nonduplicate secondary."""
     ordered=sorted(candidates,key=lambda z:(z["confirmed"],z["score"],z["lifespan"],z["span"],z["last_touch"]),reverse=True)
     if not ordered:
         return []
@@ -236,7 +241,7 @@ def rank_distinct(candidates,now):
             continue
         if any(near_duplicate(z,other,now) for other in selected):
             continue
-        selected.append(dict(z,role="INTERNAL" if outer_parent(main,z,now) else "SECONDARY"))
+        selected.append(dict(z,role="SECONDARY"))
         if len(selected)>=MAX_RANKED_ZONES:
             break
     return selected
@@ -254,7 +259,7 @@ def ranked_zones(bars):
         atr_prefix.append(atr_prefix[-1]+value)
     for kind in result:
         sign=1 if kind=="HIGH" else -1
-        edge=[sign*(c.high if sign==1 else c.low) for c in bars]
+        edge=[sign*body_edge(c, kind) for c in bars]
         opposite=[sign*(c.low if sign==1 else c.high) for c in bars]
         closes=[sign*c.close for c in bars]
         scales=pivot_radii(bars,atr,kind)
