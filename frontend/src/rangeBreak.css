@@ -58,3 +58,14 @@
   .rb-page { grid-template-columns:minmax(0,1fr); }
   .rb-primary,.rb-side { grid-column:1; grid-row:auto; }
 }
+.rb-pick{cursor:pointer}
+.rb-pick:hover,.rb-pick.chosen{background:#25344b}
+.rb-pick.chosen{box-shadow:inset -3px 0 #7fc4ff}
+.rb-workspace .rb-symbol-link{color:#94ceff;background:transparent;border:none;padding:4px;white-space:nowrap}
+.rb-detail{margin:16px 0;background:#0c1421;border:1px solid #30415b;border-radius:14px;padding:14px;scroll-margin:80px}
+.rb-detail .rb-controls{justify-content:space-between;margin:0;font-size:.88rem}
+.rb-detail a,.rb-detail small{color:#97b1cb;font-size:.75rem}
+.rb-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0;color:#a8bed6;font-size:.8rem}
+.rb-levels div{background:#152235;border-radius:9px;padding:10px;overflow-wrap:anywhere}
+.rb-levels b{display:block;font-size:clamp(.8rem,1.3vw,1.1rem);text-align:right;margin-top:6px}
+.rb-canvas{height:clamp(300px,44vh,490px);margin-bottom:12px}
