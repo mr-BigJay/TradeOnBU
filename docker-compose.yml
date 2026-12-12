@@ -1,4 +1,19 @@
 services:
+  market-hub:
+    build: .
+    restart: unless-stopped
+    command: ["uvicorn", "app.services.market_hub:app", "--host", "0.0.0.0", "--port", "8010", "--no-access-log"]
+    environment:
+      FMP_API_KEY: ${FMP_API_KEY:-}
+    volumes:
+      - market_feed:/feed
+    networks: [default, candles]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8010/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   tradeonbu:
     build: .
     restart: unless-stopped
@@ -8,6 +23,7 @@ services:
       - .env
     environment:
       DATABASE_URL: sqlite+aiosqlite:////app/data/tradeonbu.db
+      MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
       OUTLOOK_FOUR_HOUR_ENABLED: ${OUTLOOK_FOUR_HOUR_ENABLED:-1}
       VERIFIED_PLANS_ENABLED: ${VERIFIED_PLANS_ENABLED:-1}
@@ -29,6 +45,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.services.trendline_breakout"]
     environment:
+      MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
     volumes:
       - ./data/trendline-live:/app/data/trendline-live
@@ -38,6 +55,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.services.sr_scanner"]
     environment:
+      MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
     volumes:
       - ./data/sr-live:/app/data/sr-live
@@ -61,6 +79,12 @@ services:
       tradeonbu:
         condition: service_healthy
 
+networks:
+  candles:
+    name: tradeonbu-candles
+    internal: true
+
 volumes:
+  market_feed:
   caddy_data:
   caddy_config:

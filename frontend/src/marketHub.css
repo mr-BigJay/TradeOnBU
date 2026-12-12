@@ -1,0 +1,13 @@
+.mdh{max-width:1180px;margin:auto;color:#a6bad2;font-size:14px}
+.mdh header{display:flex;align-items:center;justify-content:space-between;margin:18px 0;gap:8px}
+.mdh h1{color:#eef6ff;margin:6px 0}
+.mdh small,.mdh-ok{color:#46dcc0}
+.mdh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.mdh-grid>div,.mdh-scroll,.mdh input,.mdh select{background:#101b2c;color:#b8cce4;border:1px solid #253953;border-radius:14px;padding:14px;min-width:0}
+.mdh-grid b{display:block;text-align:right;font-size:24px;color:white;margin-top:8px}
+.mdh-scroll{overflow:auto;max-height:65vh;padding:0}
+.mdh table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
+.mdh td,.mdh th{padding:13px;border-bottom:1px solid #23354d;text-align:right}
+.mdh th{position:sticky;top:0;background:#192943;color:white}
+.mdh tr:hover{background:#15263a}
+.mdh [role=alert]{color:#ffb574}

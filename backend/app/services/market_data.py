@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -83,6 +84,8 @@ class MarketDataService:
         if end_time_ms is not None:
             params["endTime"] = end_time_ms
         url = f"{self.settings.bitunix_futures_base}/api/v1/futures/market/kline"
+        if os.getenv("MARKET_HUB") == "1":
+            url = "http://market-hub:8010/kline"
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.get(url, params=params)
             resp.raise_for_status()
