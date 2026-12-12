@@ -20,7 +20,17 @@ def snapshot(symbol: str="", frame: str=Query("1h",pattern="^(1h|4h|1d)$")):
         rows.append({**market,"zones":data.get("zones",[]),"pending":not bool(data),"error":data.get("error"),"last_closed":data.get("last_closed")})
     selected=symbol or (rows[0]["symbol"] if rows else "")
     detail=report["results"].get(selected,{}).get(frame,{})
-    return {"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
+    trades=[]
+    for ticker,state in report.get("paper",{}).items():
+        if state.get("position"):
+            trades.append(dict(state["position"],symbol=ticker,status="open",error=state.get("error")))
+        for wait in state.get("waiting",[]):
+            trades.append(dict(wait,symbol=ticker,status="waiting",error=state.get("error")))
+        for trade in state.get("closed",[]):
+            trades.append(dict(trade,symbol=ticker,status="closed"))
+    live=[t for t in trades if t["status"]!="closed"]
+    recent=sorted((t for t in trades if t["status"]=="closed"),key=lambda t:t["ended"],reverse=True)
+    return {"paper":live+recent[:30],"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
             "model_version":report.get("model_version"),"ranking":report["ranking"],"progress":report.get("progress"),"markets":rows,"symbol":selected,"detail":detail}
 
 

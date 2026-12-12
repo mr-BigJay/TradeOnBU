@@ -5,7 +5,8 @@ import "./trendline.css";
 import "./sr.css";
 
 type Market={symbol:string;group:string;rank:number;price:number;turnover:number;zones:Zone[];error?:string;pending?:boolean;last_closed?:number};
-type Report={model_version?:string;progress?:{done:number;total:number;scanning:boolean};ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
+type Trade={symbol:string;status:"open"|"waiting"|"closed";error?:string;time:number;expires:number;side:string;entry:number;target:number;stop:number;mode:string;result:number;reason:string;zone:{sign:number;low:number;high:number;state:string;tests:number}};
+type Report={paper?:Trade[];model_version?:string;progress?:{done:number;total:number;scanning:boolean};ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
 const pct=(n:number)=>n.toFixed(2)+"%";
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const emptyBars:Bar[]=[],emptyZones:Zone[]=[];
@@ -47,12 +48,29 @@ export function SRPage(){
       <section className="tl-panel sr-chart-panel"><header><strong dir="ltr">{symbol||"—"}</strong><div className="tl-tools sr-tf"><div>{["1h","4h","1d"].map(tf=><button type="button" aria-pressed={tf===frame} key={tf} onClick={()=>setFrame(tf)}>{tf.toUpperCase()}</button>)}</div></div><label className="tl-width-control">عرض چارت <input type="range" min="50" max="80" step="5" value={chartShare} disabled={wide} onChange={e=>setChartShare(Number(e.target.value))}/></label><button type="button" className="tl-expand" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?"نمای معمولی":"نمای عریض ⛶"}</button></header>
         <div className="tl-quote"><b dir="ltr">{num(selected?.price)} <small>USDT</small></b><span>{bars.length} کندل · {frame.toUpperCase()} {frame==="1h"&&bars.length>0&&" · "+Math.min(90,Math.round((bars[bars.length-1][0]-bars[0][0]+3600000)/86400000))+" روز تقویمی"}</span></div>
         {detail?.error&&<p className="sr-error">{detail.error}</p>}
-        <SRChart key={symbol+":"+frame} symbol={symbol} frame={frame} bars={bars} zones={zones}/>
+        <SRChart position={report?.paper?.find(p=>p.symbol===symbol&&p.status==="open")} key={symbol+":"+frame} symbol={symbol} frame={frame} bars={bars} zones={zones}/>
       </section>
       <section className="tl-panel sr-levels"><header><h2>لیست حمایت و مقاومت</h2><span dir="ltr">{symbol||"—"} · {frame.toUpperCase()}</span></header>
         <div className="sr-zone-columns">{(["support","resistance"] as const).map(kind=><div key={kind} className="sr-zone-column"><h3 className={kind==="support"?"sr-green":"sr-red"}>{kind==="support"?"حمایت‌ها":"مقاومت‌ها"}</h3><div className="sr-zone-scroll"><table><thead><tr><th>محدوده قیمت</th><th>اعتبار</th><th>بازآزمایی</th><th>نوع / وضعیت</th><th>فاصله</th><th>نمایش</th><th>آخرین برخورد</th><th>تغییر نقش</th></tr></thead><tbody>{zones.filter(z=>z.kind===kind).map(z=><tr key={z.center}><td dir="ltr" style={{color:zoneColor(z)}}>{num(z.low)} – {num(z.high)}</td><td dir="ltr">{z.score}/100</td><td>{z.retests??Math.max(0,z.touches-1)}</td><td dir="ltr" title={z.displacement_atr!=null?"Displacement "+z.displacement_atr+" ATR"+(z.prominence_atr!=null?" · Prominence "+z.prominence_atr+" ATR":""):undefined}>{z.structure_type==="external"?"External":z.structure_type==="internal"?"Internal":z.tier??"—"} / {z.state??"—"}{z.bos?" · BOS":""}</td><td dir="ltr">{pct(z.distance)}</td><td>{z.display_scope==="context"?<span className="sr-context" title="دور از قیمت فعلی؛ پیش‌فرض فقط جدول">ساختاری دور</span>:z.display_reason==="external"?"ساختار اصلی":z.display_reason==="secondary"?"دوم":z.display_reason==="near"?"نزدیک":"فعال"}</td><td>{stamp(z.last)}</td><td>{z.flip?"بله":"—"}</td></tr>)}</tbody></table>{!zones.some(z=>z.kind===kind)&&<p className="tl-empty">{detail?"ناحیه معتبری پیدا نشد.":"در انتظار داده"}</p>}</div></div>)}</div>
       </section>
     </div>
+    <section className="tl-panel sr-levels">
+      <header><h2>ستاپ‌های آزمایشی · 1H</h2><span>باز و در انتظار · ۳۰ خروج اخیر</span></header>
+      <p className="sr-foot">ورود فرضی در قیمت بسته‌شدن کندل تأیید · هدف ۲R · نتیجه بدون هزینه و لغزش</p>
+      {!report?.paper?.length ? <p className="sr-foot">در انتظار واکنش به نواحی ثبت‌شده</p> :
+      <div className="tl-scroll sr-scroll"><table><thead><tr>{["نماد","وضعیت","ستاپ","جهت","ناحیه","برخورد قبلی","ورود","استاپ","هدف","ورود / انقضا","نتیجه"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{report.paper.map((p,i)=>{
+        const waiting=p.status==="waiting";
+        const side=waiting?(p.zone.sign===1?"SHORT":"LONG"):p.side;
+        return <tr key={i}><td><button className="tl-ticker" disabled={!rows.some(m=>m.symbol===p.symbol)} onClick={()=>{setFrame("1h");setSymbol(p.symbol)}}>{p.symbol}</button></td>
+          <td title={p.error}>{p.error?"خطای داده":waiting?"انتظار بازآزمایی":p.status==="open"?"باز":"بسته"}</td>
+          <td>{p.mode==="bounce"?"برگشت":"شکست"}</td>
+          <td className={side==="LONG"?"sr-green":"sr-red"}>{side}</td>
+          <td dir="ltr">{num(p.zone.low)} – {num(p.zone.high)}</td><td>{p.zone.tests} · {p.zone.state}</td>
+          <td>{num(p.entry)}</td><td className="sr-red">{num(p.stop)}</td><td className="sr-green">{num(p.target)}</td>
+          <td>{stamp(waiting?p.expires:p.time)}</td><td dir="ltr">{p.status==="closed"?p.reason+" "+p.result+"R":"—"}</td></tr>
+      })}</tbody></table></div>}
+    </section>
     <p className="sr-foot">رتبه بر اساس ارزش معاملات ۲۴ ساعت؛ ۳۰ ارز / سایر و حداکثر ۳۰ سهم شناخته‌شده، رتبه‌بندی جداگانه. فاصله از آخرین کندل بسته‌شده · ساختار اصلی و محلی در 1H جداگانه؛ نواحی دور پیش‌فرض فقط در جدول؛ رسم تابع بازه قابل مشاهده · فقط تحلیل · بدون هزینه AI.</p>
   </section>;
 }
