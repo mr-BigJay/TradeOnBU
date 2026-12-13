@@ -77,3 +77,31 @@ it("prefers a broad multi-day move to a later internal retest on either side",()
     expect(structuralHistory(report,structureKey(local))).toEqual([local]);
   }
 });
+
+import {cleanTrends} from "./trendlineChartModel";
+describe("automatic trend selection",()=>{
+  const make=(offset=0,shift=0):Zone=>({
+    kind:"HIGH",line:[[0,110+offset],[72*H,100+offset]],span:72,angle:-30,
+    half_width:.15,atr:1,score:90,confirmed:true,last_touch:(72+shift)*H,
+    clusters:[0,36,72].map(t=>({first:(t+shift)*H,last:(t+shift)*H,raw:1,reaction_atr:2}))
+  });
+  const pick=(high:Zone,low?:Zone)=>cleanTrends({candles:[[96*H,1,1,1,1]],zones:{HIGH:high,LOW:low}});
+  it("ignores raw noisy candles and weak structures",()=>{
+    const z=make();
+    expect(pick({...z,clusters:z.clusters.map(c=>({...c,raw:50,reaction_atr:.2}))})).toEqual([]);
+    expect(pick({...z,score:79})).toEqual([]);
+    expect(pick({...z,confirmed:false})).toEqual([]);
+  });
+  it("removes close copies, shared pivots and opposite trends",()=>{
+    const z=make();
+    const result=pick({...z,alternatives:[make(.2,8),make(2)]},
+      {...z,kind:"LOW",line:[[0,90],[72*H,96]],score:86});
+    expect(result).toHaveLength(1);
+    expect(result[0].alternatives).toEqual([]);
+  });
+  it("keeps only one independent secondary",()=>{
+    const result=pick({...make(),alternatives:[make(2,8),make(4,16)]});
+    expect(result[0].alternatives).toHaveLength(1);
+    expect(result[0].alternatives?.[0].role).toBe("SECONDARY");
+  });
+});
