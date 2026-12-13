@@ -77,7 +77,7 @@ export function structuralHistory(report:ChartReport,key=""):Breakout[]{
   return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }
 
-// One shared drawing budget across PR 206's layers. No eligibility thresholds.
+// Count by line slope, independently of position side or overlay source.
 export function trendLayers(r:ChartReport,opts={showZones:true,showStructure:false,showBroken:false,structureId:""}){
   const zones=opts.showZones?[r.zones?.HIGH,r.zones?.LOW]
     .filter((z):z is Zone=>!!z&&validLine(z.line)).sort((a,b)=>b.score-a.score):[];
@@ -88,13 +88,12 @@ export function trendLayers(r:ChartReport,opts={showZones:true,showStructure:fal
   }
   const trade=r.position??r.setup;
   const anchor=validLine(trade?.line)?trade.line:trade?.zone?.line;
-  const used=new Set<string>();
-  let direction=0;
+  const rising=new Set<string>(), falling=new Set<string>();
   function take(l?:Pair[]){
-    if(!validLine(l)||used.size>=2)return false;
+    if(!validLine(l))return false;
     const sign=Math.sign(l[1][1]-l[0][1]),key=l.flat().join(":");
-    if(!sign||used.has(key)||(direction&&direction!==sign))return false;
-    direction=sign;
+    const used=sign>0?rising:falling;
+    if(!sign||used.size>=2||used.has(key))return false;
     used.add(key);
     return true;
   }
@@ -102,7 +101,12 @@ export function trendLayers(r:ChartReport,opts={showZones:true,showStructure:fal
   const broken=manual&&take(manual.zone.line)?[manual]:[];
   const selected=take(anchor)?anchor:undefined;
   const events=history.sort((a,b)=>b.time-a.time).filter(e=>take(e.zone.line));
-  const active=zones.filter(z=>take(z.line));
+  // An anchor can already represent the primary. Keep its distinct sibling eligible.
+  const active=zones.flatMap(z=>{
+    if(take(z.line))return [z];
+    const other=z.alternatives?.[0];
+    return other&&take(other.line)?[{...other,alternatives:[]}]:[];
+  });
   if(!manual)broken.push(...structures.filter(e=>take(e.zone.line)));
   return {selected,history:events,structures:broken,zones:active.map(z=>({...z,
     alternatives:(z.alternatives??[]).slice(0,1).filter(a=>take(a.line))}))};
