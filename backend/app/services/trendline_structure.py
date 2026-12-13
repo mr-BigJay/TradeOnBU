@@ -73,7 +73,7 @@ def spacing_score(span):
     return 20*min(1.0,span/50)
 
 
-def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None):
+def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None, compact=False):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
     scale = (atr_prefix[b+1]-atr_prefix[a])/(b-a+1)
@@ -155,6 +155,10 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     origin_radius = scales.get(a, 4)
     second_radius = scales.get(b, 4)
     gap_score = spacing_score(span)/2
+    if compact:
+        if bars[-1].time_ms-bars[contacts[-1]].time_ms > 72*HOUR:
+            return None
+        gap_score = 10 - max(0,48-elapsed)/6 - max(0,elapsed-120)/6
     angle_score = 10*max(.5,1-max(0,25-angle,angle-35)/20)
     # Structural importance: causal multiscale extrema, not simply age.
     origin_score = 10 + 7*(origin_radius-4)/8 + 3*(second_radius-4)/8
@@ -267,11 +271,17 @@ def rank_distinct(candidates,now,price=None,previous=None):
     return selected
 
 
-def ranked_zones(bars, previous=None, monitor=None):
+def valid_span(bars, a, b, compact):
+    if not compact:
+        return b-a >= MIN_SPAN
+    return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= 168*HOUR
+
+
+def ranked_zones(bars, previous=None, monitor=None, compact=False):
     """Rank distinct structures using only the supplied closed candle prefix."""
     bars=bars[-LOOKBACK:]
     result={"HIGH":[],"LOW":[]}
-    if len(bars)<MIN_SPAN+15:
+    if len(bars)<(24 if compact else MIN_SPAN)+15:
         return result
     atr=atr_series(bars)
     atr_prefix=[0.0]
@@ -287,9 +297,9 @@ def ranked_zones(bars, previous=None, monitor=None):
         candidates=[]
         for j,b in enumerate(points):
             for a in points[:j]:
-                if b-a<MIN_SPAN or edge[b]>=edge[a]:
+                if not valid_span(bars,a,b,compact) or edge[b]>=edge[a]:
                     continue
-                zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales)
+                zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales,compact)
                 if zone:
                     candidates.append(zone)
         result[kind]=rank_distinct(candidates,bars[-1].time_ms,bars[-1].close,
@@ -304,16 +314,16 @@ def ranked_zones(bars, previous=None, monitor=None):
     return result
 
 
-def best_zones(bars,previous=None,monitor=None):
+def best_zones(bars,previous=None,monitor=None,compact=False):
     """Bundle each primary with its independently monitored secondary."""
-    ranked=ranked_zones(bars,previous,monitor)
+    ranked=ranked_zones(bars,previous,monitor,compact)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
 
 
-def structural_backfill(bars):
+def structural_backfill(bars,compact=False):
     """Chart-only reconstruction. Validate each candidate strictly before its first close."""
-    if len(bars)<MIN_SPAN+17:
+    if len(bars)<(24 if compact else MIN_SPAN)+17:
         return []
     cutoff = bars[-1].time_ms-STRUCTURAL_WINDOW
     atr = atr_series(bars)
@@ -330,7 +340,7 @@ def structural_backfill(bars):
         points = sorted(set.union(*radii.values()))
         for j,b in enumerate(points):
             for a in points[:j]:
-                if b-a<MIN_SPAN or edge[b]>=edge[a]:
+                if not valid_span(bars,a,b,compact) or edge[b]>=edge[a]:
                     continue
                 scale = (prefix[b+1]-prefix[a])/(b-a+1)
                 elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
@@ -346,13 +356,13 @@ def structural_backfill(bars):
                         previous = outer
                         continue
                     first = i-1
-                    if bars[i].time_ms<cutoff or first-a<MIN_SPAN+5:
+                    if bars[i].time_ms<cutoff or first-a<(24 if compact else MIN_SPAN)+5:
                         break
                     known = {k:max((r for r,pts in radii.items() if k in pts and k+r<first),default=0)
                              for k in (a,b)}
                     if not all(known.values()):
                         break
-                    z = _evaluate(bars[:first],atr,kind,a,b,edge,opposite,closes,prefix,known)
+                    z = _evaluate(bars[:first],atr,kind,a,b,edge,opposite,closes,prefix,known,compact)
                     if z and z["confirmed"] and len(z["clusters"])>=3 and not outside(z,bars[first-1],kind):
                         event = dict(zone=z,time=bars[i].time_ms,first_close=bars[first].time_ms,
                                      side="LONG" if sign==1 else "SHORT",historical=True)

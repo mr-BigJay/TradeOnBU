@@ -49,6 +49,8 @@ def decision(setup, history):
         trigger = max(sign*pivot.close, sign*min(pivot.high,max(pivot.low,pivot.open)))
         if entry <= trigger:
             return None, None
+        if setup.get("engine")==12:
+            return structural_exit(setup,history,lows,sign,entry,atr,sign*projected(line,b.time_ms))
         stop = lows[i]-.3*atr
         risk = entry-stop
         if not 0 < risk <= hourly:
@@ -65,3 +67,31 @@ def decision(setup, history):
                     anchor=sign*lows[i],atr15=atr,stop=sign*stop,initial_stop=sign*stop,
                     tp1=sign*(entry+risk),target=sign*target),None
     return None,None
+
+
+def structural_exit(setup, history, lows, sign, entry, atr, level):
+    """Use a confirmed five-bar swing and protect the whole retest zone."""
+    hourly = setup["hourly_atr"]
+    # A previous swing must have held through all later bars.
+    anchor = next((lows[j] for j in range(len(lows)-3,1,-1)
+                   if lows[j] <= min(lows[j-2:j]) and lows[j] < min(lows[j+1:])
+                   and max(sign*(c.high if sign==1 else c.low)
+                           for c in history[j+1:])-lows[j] >= atr), None)
+    if anchor is None:
+        return None,None
+    stop = min(anchor,level-setup["zone"]["half_width"])-max(.35*atr,.15*hourly)
+    risk = entry-stop
+    if not 0 < risk <= 1.5*hourly:
+        return None,None
+    post = [c for c in history if c.time_ms >= setup["start"]]
+    barrier = min((v for v in setup["barriers"] if v>entry
+                   and all(sign*c.close<v for c in post)),default=None)
+    if barrier is None:
+        return None,None
+    target = min(barrier-.1*atr, entry+2*risk)
+    if target-entry < 1.5*risk or min(sign*stop,sign*target)<=0:
+        return None,None
+    return dict(engine=12,model="Structural",side=setup["side"],line=setup["line"],
+                zone=setup["zone"],opened=history[-1].time_ms+STEP,
+                next_bar=history[-1].time_ms+STEP,entry=sign*entry,anchor=sign*anchor,
+                atr15=atr,stop=sign*stop,target=sign*target,barrier=sign*barrier),None
