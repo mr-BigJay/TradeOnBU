@@ -3,7 +3,7 @@ import { apiFetch } from "./api";
 import { TrendlineProChart } from "./TrendlineProChart";
 import { TrendlineTradeHistory } from "./TrendlineTradeHistory";
 import { TrendlineGlobalJournal } from "./TrendlineGlobalJournal";
-import { referenceTrend, cleanTrends, mergeChartCandles, CHART_HISTORY_BARS, type ChartReport } from "./trendlineChartModel";
+import { trendLayers, mergeChartCandles, CHART_HISTORY_BARS, type ChartReport } from "./trendlineChartModel";
 import "./trendline.css";
 
 type Pair = [number, number];
@@ -44,12 +44,14 @@ function CandleChart({report}:{report:Report}){
   const reset=()=>{setCount(Math.min(n||120,120));setBack(0);setHeight(340);setStartPoint(null);setEndPoint(null);setHover(null);setMeasuring(false);};
   const clear=()=>{setStartPoint(null);setEndPoint(null);setHover(null);};
   const first=visible[0]?.[0]??0,last=visible[visible.length-1]?.[0]??0;
-  const zones=cleanTrends(report).flatMap(z=>[z,...(z.alternatives??[])]);
+  const {selected:line,zones:active}=trendLayers(report);
+  const zones=active.flatMap(z=>[z,...(z.alternatives??[]).slice(0,1).map(a=>({...a,role:"SECONDARY" as const}))]).filter(z=>z.line.length===2&&z.line[0][0]<z.line[1][0]&&z.line[0][0]<=last);
   const levels=report.position ? [[report.position.entry,"ورود","#a7c7ff"],[report.position.stop,"SL","#ff8196"],[report.position.target,"TP","#51e2bd"]] as const : [];
   const value=(t:number,l:Pair[])=>l[0][1]+(l[1][1]-l[0][1])*(t-l[0][0])/(l[1][0]-l[0][0]);
-  const ref=referenceTrend(report);
-  const a=ref?Math.max(first,ref.line[0][0]):0,b=ref?Math.min(last,ref.end):0;
-  const values=[...(ref&&a<b?[value(a,ref.line),value(b,ref.line)]:[]),...visible.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),
+  const hasLine=!!line&&line.length===2&&line[0][0]<line[1][0]&&line[0][0]<=last;
+  const lineStart=hasLine?Math.max(first,line![0][0]):first;
+  const values=[...visible.flatMap(b=>[b[2],b[3]]),...levels.map(l=>l[0]),
+    ...(hasLine?[value(lineStart,line!),value(last,line!)]:[]),
     ...zones.flatMap(z=>[value(Math.max(first,z.line[0][0]),z.line)+z.half_width,value(Math.max(first,z.line[0][0]),z.line)-z.half_width,value(last,z.line)+z.half_width,value(last,z.line)-z.half_width])];
   const lo=values.length?Math.min(...values):0,hi=values.length?Math.max(...values):1;
   const pad=(hi-lo||Math.max(Math.abs(hi)*.01,.000001))*.05,low=lo-pad,high=hi+pad,range=high-low;
@@ -112,12 +114,12 @@ function CandleChart({report}:{report:Report}){
       {zones.map(z=>{
         const s=Math.max(first,z.line[0][0]),a=value(s,z.line),b=value(last,z.line),w=z.half_width,col=z.kind==="HIGH"?"#a5a1ff":"#45ddba";
         return <g key={`${z.kind}-${z.role??"PRIMARY"}`} stroke={col} opacity={z.role==="SECONDARY"?0.5:1}>
-          <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" stroke="none"/>
+          <polygon points={[[x(s),y(a+w)],[x(last),y(b+w)],[x(last),y(b-w)],[x(s),y(a-w)]].map(p=>p.join(",")).join(" ")} fill={col} fillOpacity=".15" strokeWidth=".8"/>
           <line x1={x(s)} x2={x(last)} y1={y(a)} y2={y(b)} strokeDasharray={z.role==="SECONDARY"?"4 5":undefined} strokeWidth="1.2"/>
           {z.clusters.filter(c=>c.last>=first&&c.last<=last).map(c=><circle key={c.first} cx={x(c.last)} cy={y(value(c.last,z.line))} r="3" fill={col} stroke="#101a28"/>)}
         </g>;
       })}
-      {ref&&a<b&&<line x1={x(a)} x2={x(b)} y1={y(value(a,ref.line))} y2={y(value(b,ref.line))} stroke="#f7bb60" strokeDasharray="4 4"/>}
+      {hasLine&&<line x1={x(lineStart)} x2={x(last)} y1={y(value(lineStart,line!))} y2={y(value(last,line!))} stroke="#f7bb60" strokeDasharray="3 4" strokeWidth="1.2"/>}
       {levels.map(([p,label,col])=><g key={label}><line x1={x(Math.max(first,Math.min(last,report.position!.opened)))} x2={right} y1={y(p)} y2={y(p)} stroke={col} strokeDasharray="4 3"/><text x={right-25} y={y(p)-4} style={{fill:col}}>{label}</text></g>)}
       {result&&startPoint&&finish&&inside(startPoint)&&inside(finish)&&<g stroke="#f3c76d">
         <rect x={Math.min(x(startPoint.time),x(finish.time))} y={Math.min(y(startPoint.price),y(finish.price))} width={Math.abs(x(finish.time)-x(startPoint.time))} height={Math.abs(y(finish.price)-y(startPoint.price))} fill="#f3c76d" fillOpacity=".11" strokeDasharray="4 3"/>
@@ -196,15 +198,14 @@ export function TrendlinePage(){
     {r.position?.engine===8?<small>ورود {r.position.model==="A"?"بازآزمایی خط (A)":"شکست پیوت (B)"} · مرز ابطال {num(r.position.anchor)} · حاشیه استاپ ۰٫۳ ATR</small>
       :r.setup?.expires?<small>انتظار تأیید ۱۵ دقیقه‌ای تا {new Date(r.setup.expires).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"})} تهران</small>
       :!r.position&&r.entry_cancel?<small>آخرین لغو در {new Date(r.entry_cancel.time).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"})} · {({expired:"انقضای فرصت",failed_break:"بازگشت به سمت قبلی خط",too_far:"فاصله زیاد از خط",margin:"مارجین ناکافی",missed_close:"تأیید قدیمی یا توقف ورود",invalid_risk:"ریسک نامعتبر"} as Record<string,string>)[r.entry_cancel.reason]}</small>:null}
-    {cleanTrends(r).map(z=><div className="tl-zone" key={z.kind}>
+    {([r.zones?.LOW,r.zones?.HIGH].filter((z):z is Zone=>!!z)).map(z=><div className="tl-zone" key={z.kind}>
       <strong style={{color:z.kind==="HIGH"?"#a5a1ff":"#45ddba"}}>{z.kind==="HIGH"?"مقاومت نزولی":"حمایت صعودی"} · {z.confirmed?"تأیید واکنش":"کاندید"}</strong>
       <span dir="ltr">{z.score}/100 · {Math.abs(z.angle)}° · {z.span} bars · ±{num(z.half_width)} · {z.clusters.length} clusters</span>
       <small>واکنش خوشه‌ها (ATR): {z.clusters.map(c=>num(c.reaction_atr)).join(" / ")}</small>
       {(z.detector_version??0)>=5&&<small>ساختار اصلی · مقیاس پیوت‌ها: {z.origin_radius}/{z.second_radius} · عمر ساختار: {z.lifespan} کندل</small>}
       {z.alternatives?.slice(0,1).map((a,i)=><small key={i}>ثانویه · {a.score}/100 · {a.span} کندل · {a.clusters.length} برخورد مستقل · پایش شکست</small>)}
     </div>)}
-    {referenceTrend(r)&&<small>خط زرد نقطه‌چین، مبنای ورود معامله یا ستاپ است.</small>}
-    {!referenceTrend(r)&&!cleanTrends(r).length&&<small>خط فعالی با کیفیت کافی برای نمایش پیدا نشد.</small>}
+    {!r.zones?.LOW&&!r.zones?.HIGH&&<small>ناحیه معتبر ساختاری پیدا نشد.</small>}
     </div></>:<p className="tl-empty">در حال دریافت چارت</p>}
   <div className="tl-levels">{[[r?.setup?.side==="SHORT"?"کف ورود":"سطح ورود",r?.setup?.trough??r?.setup?.peak??r?.position?.entry],["حد ضرر",r?.position?.stop],["هدف",r?.position?.target]].map(([l,v])=><div key={String(l)}><span>{l}</span><b dir="ltr">{num(v as number|undefined)}</b></div>)}</div>
   <TrendlineTradeHistory key={symbol} symbol={symbol}/></aside></div><TrendlineGlobalJournal onSelect={select}/></section>;
