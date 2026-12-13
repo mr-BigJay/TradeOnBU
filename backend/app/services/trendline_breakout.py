@@ -13,7 +13,7 @@ from time import time
 
 from app.domain.candle_quality import acceptable_prices
 from app.services.trendline_structure import (best_zones, outside, projected,
-                                              LOOKBACK, DISPLAY_BARS, MIN_SPAN, DETECTOR_VERSION)
+                                              LOOKBACK, DISPLAY_BARS, MIN_SPAN, DETECTOR_VERSION, within_touch_limit)
 from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
@@ -80,7 +80,9 @@ def migrate_detector(state, history):
              and all(anchor[0] in available for anchor in anchors))
     # Old pending signals belong to the previous ranking policy. Existing
     # open positions and closed history are preserved exactly.
-    if not state.get("position") and (previous_version in (4, 5) or (not valid and setup.get("engine")!=8)):
+    if not state.get("position") and (previous_version in (4, 5)
+            or not within_touch_limit(anchors, zone.get("clusters", []))
+            or (not valid and setup.get("engine")!=8)):
         state["setup"] = None
     if previous_version not in (7,9):
         state.pop("breakout_probe", None)
