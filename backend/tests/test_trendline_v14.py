@@ -51,3 +51,25 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
     for price in (.8,1,1.1):
         trade,_=entry.decision(setup,rows+[c(15,0,1.2,-.5,price)])
         assert bool(trade)==(price>1)
+
+
+def test_v14_pivot_limit_elapsed_hours():
+    from app.services.trendline_structure import valid_span
+    bars = [bar(i, 100) for i in range(169)]
+    for i, expected in ((23, False), (24, True), (120, True), (121, False), (168, False)):
+        assert valid_span(bars, 0, i, "v14") == expected
+    assert valid_span(bars, 0, 168, "validated")
+    assert valid_span(bars, 0, 168, True)
+    assert not valid_span(bars[:24] + [bar(121, 100)], 0, 24, "v14")
+
+
+def test_v14_migration_drops_stale_setup(monkeypatch):
+    from app.services import trendline_breakout as worker
+    monkeypatch.setattr(worker, "COMPACT", "v14")
+    for hours in (120, 121):
+        setup = dict(engine=14, zone=dict(line=[[0, 120], [hours*HOUR, 110]], span=hours))
+        state = dict(compact="validated", detector_version=worker.DETECTOR_VERSION,
+                     setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
+        worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
+        assert bool(state["setup"]) == (hours == 120)
+        assert not state.get("v14_pending") and not state.get("v14_breaks")
