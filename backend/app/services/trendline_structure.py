@@ -20,7 +20,8 @@ COLLINEAR_SCORE_TOLERANCE = 2.0
 DETECTOR_VERSION = 10
 MIN_SCORE = 70
 MIN_ANGLE = 15
-V14_MIN_ANGLE = 20
+V14_MIN_ANGLE = 30
+V14_MAX_ANGLE = 65
 MAX_ANGLE = 50
 MAX_TOUCH_AGE = 240
 
@@ -76,7 +77,9 @@ def spacing_score(span):
 
 
 def accepted_angle(angle, compact):
-    minimum = V14_MIN_ANGLE if compact == "v14" else (6 if compact == "validated" else MIN_ANGLE)
+    if compact == "v14":
+        return V14_MIN_ANGLE <= angle <= V14_MAX_ANGLE
+    minimum = 6 if compact == "validated" else MIN_ANGLE
     return minimum <= angle <= MAX_ANGLE
 
 
