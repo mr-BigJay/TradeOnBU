@@ -85,7 +85,7 @@ def test_legacy_state_migration_preserves_trades():
     migrate_detector(state,structural_bars())
     assert state["setup"] is None
     assert state["closed"] == [{"net":5}]
-    assert state["cursor"] == 123 and state["detector_version"] == 10
+    assert state["cursor"] == 123 and state["detector_version"] == 10.1
     assert state["zones"]["HIGH"]
     pos = {"entry":100}
     state = dict(position=pos,closed=[],lines={})
@@ -144,10 +144,10 @@ def test_30_day_window_excludes_older_anchor():
     assert LOOKBACK == 720
     bars = long_window_bars(1100,1250,first=100)
     assert best_zones(bars)["HIGH"] is None
-    bars = long_window_bars(1100,1250,first=600)
+    bars = long_window_bars(1100,1250,first=950)
     zone = best_zones(bars)["HIGH"]
-    assert zone and zone["span"] == 500
-    assert zone["line"][0][0] == 600*HOUR
+    assert zone and zone["span"] == 150
+    assert zone["line"][0][0] == 950*HOUR
 
 
 def test_v2_upgrade_revalidates_saved_pending_entries():
@@ -157,7 +157,7 @@ def test_v2_upgrade_revalidates_saved_pending_entries():
         state = dict(detector_version=2,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=123)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 10
+        assert state["detector_version"] == 10.1
         assert state["setup"] == (setup if span >= MIN_SPAN else None)
         assert "breakout_probe" not in state
         assert state["closed"] == [{"net":5}] and state["cursor"] == 123
@@ -170,13 +170,13 @@ def test_pagination_budget_covers_extended_window():
 
 
 def test_v21_upgrade_drops_out_of_window_pending_anchor():
-    bars = long_window_bars(1100,1250,first=600)
-    for first,keep in ((100,False),(600,True)):
+    bars = long_window_bars(1100,1250,first=950)
+    for first,keep in ((100,False),(600,False),(950,True)):
         setup = dict(zone=dict(span=1100-first,line=[[first*HOUR,180],[1100*HOUR,134]]))
         state = dict(detector_version=3,position=None,closed=[{"net":5}],
                      setup=setup,breakout_probe={"old":True},lines={},cursor=bars[-1].time_ms)
         migrate_detector(state,bars)
-        assert state["detector_version"] == 10
+        assert state["detector_version"] == 10.1
         assert state["history_bars"] == 720
         assert state["setup"] == (setup if keep else None)
         assert state["closed"] == [{"net":5}]
@@ -505,7 +505,7 @@ def test_quality_upgrade_preserves_open_trade_and_closed_history():
     state=dict(detector_version=5,position=None,closed=[{"net":5}],cursor=123,
                setup=pending,breakout_probe={"old":True},lines={})
     migrate_detector(state,bars)
-    assert state["detector_version"]==DETECTOR_VERSION==10
+    assert state["detector_version"]==DETECTOR_VERSION==10.1
     assert state["setup"] is None and "breakout_probe" not in state
     assert state["closed"]==[{"net":5}] and state["cursor"]==123
     pos={"entry":100,"side":"LONG","stop":95,"target":110}
@@ -641,3 +641,14 @@ def test_v10_rebuild_observes_rejection_wick_without_trading():
     assert not state.get("breakout_probe") and not state.get("chart_breakouts")
     migrate_detector(state,bars)
     assert state["structural_breaks"]==events
+
+
+def test_v101_anchor_limit_and_pending_v8():
+    for gap in (168, 169, 403):
+        bars = long_window_bars(20+gap, 50+gap)
+        zone = best_zones(bars)["HIGH"]
+        assert bool(zone) == (gap == 168)
+        setup = dict(engine=8, zone=dict(span=gap, line=[[20*HOUR,200],[(20+gap)*HOUR,170]]))
+        state = dict(detector_version=10, setup=setup)
+        migrate_detector(state, bars)
+        assert bool(state["setup"]) == (gap == 168)

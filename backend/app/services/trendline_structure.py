@@ -16,7 +16,8 @@ MAX_CLUSTER_SPAN = 24
 MAX_RANKED_ZONES = 2
 PRIMARY_SCORE_TOLERANCE = 12.0
 COLLINEAR_SCORE_TOLERANCE = 2.0
-DETECTOR_VERSION = 10
+DETECTOR_VERSION = 10.1
+MAX_TOUCH_GAP = 7 * 24 * HOUR
 MIN_SCORE = 70
 MIN_ANGLE = 15
 MAX_ANGLE = 50
@@ -73,11 +74,18 @@ def spacing_score(span):
     return 20*min(1.0,span/50)
 
 
+def within_touch_limit(line, clusters):
+    if len(line) == 2 and line[1][0] - line[0][0] > MAX_TOUCH_GAP:
+        return False
+    return all(right["first"] - left["last"] <= MAX_TOUCH_GAP
+               for left, right in zip(clusters, clusters[1:]))
+
+
 def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
     scale = (atr_prefix[b+1]-atr_prefix[a])/(b-a+1)
-    if elapsed <= 0 or scale <= 0:
+    if elapsed <= 0 or scale <= 0 or bars[b].time_ms - bars[a].time_ms > MAX_TOUCH_GAP:
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
@@ -120,6 +128,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 # split a cluster just because the previous candle was volatile.
                 required = 4 if excursion>=3 else 8 if excursion>=2.5 else 12
                 if gap>=required and excursion>=2:
+                    if bars[i].time_ms - bars[last["last"]].time_ms > MAX_TOUCH_GAP:
+                        return None
                     clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
                 elif wick:
                     previous_contact = contacts[-1]
@@ -334,7 +344,7 @@ def structural_backfill(bars):
                     continue
                 scale = (prefix[b+1]-prefix[a])/(b-a+1)
                 elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
-                if scale<=0 or elapsed<=0:
+                if scale<=0 or elapsed<=0 or bars[b].time_ms - bars[a].time_ms > MAX_TOUCH_GAP:
                     continue
                 slope = (edge[b]-edge[a])/elapsed
                 if not MIN_ANGLE<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
