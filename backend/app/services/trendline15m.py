@@ -7,7 +7,7 @@ from pathlib import Path
 from app.services.trendline_structure import atr_series, body_edge, projected
 
 BOOK = Path(os.getenv("DATA_DIR", "data")) / "trendline-15m" / "paper.json"
-VERSION = "15m.v10.1"
+VERSION = "15m.v10.2"
 STEP = 900_000
 AWAY = 3
 WINDOW = 720
