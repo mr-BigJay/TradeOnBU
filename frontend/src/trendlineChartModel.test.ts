@@ -61,3 +61,19 @@ it("can select an older reconstructed break and drops it past 14 days",()=>{
   expect(structuralHistory(report,structureKey(older))).toEqual([older]);
   expect(allStructures({...report,candles:[[339*H,1,1,1,1]]})).toEqual([newer]);
 });
+
+it("prefers a broad multi-day move to a later internal retest on either side",()=>{
+  for(const side of ["SHORT","LONG"] as const){
+    const sign=side==="SHORT"?1:-1;
+    const event=(start:number,span:number,move:number,score:number,time:number):Breakout=>({
+      side,time:time*H,first_close:(time-1)*H,retest:(time+1)*H,
+      zone:{line:[[start*H,100],[(start+span)*H,100+sign*move]],atr:1,
+        span,score,clusters:[{},{},{}]} as Zone
+    });
+    const main=event(0,90,10.6,82.2,161);
+    const local=event(117,51,2.3,73.4,174);
+    const report:ChartReport={candles:[[400*H,1,1,1,1]],structural_breaks:[local,main]};
+    expect(structuralHistory(report)).toEqual([main]);
+    expect(structuralHistory(report,structureKey(local))).toEqual([local]);
+  }
+});

@@ -58,14 +58,21 @@ export function allStructures(report:ChartReport):Breakout[]{
     .sort((a,b)=>b.time-a.time||b.zone.score-a.zone.score);
 }
 
-// Prefer recent, retested structures. Older alternatives remain individually selectable.
+// Compare the reach of confirmed structures across instruments in ATR units.
+// Cap both dimensions so an ancient or unusually steep line cannot win on size alone.
+function structureRank(e:Breakout,last:number){
+  const z=e.zone;
+  const travel=z.atr>0?Math.abs(z.line[1][1]-z.line[0][1])/z.atr:0;
+  const reach=Math.min(7,travel)+Math.min(4,(z.span??0)/24);
+  const ageDays=(last-e.time)/86400000;
+  return z.score*.5+reach+Math.min(5,z.clusters.length)+(e.retest?10:0)-ageDays*2;
+}
+
 export function structuralHistory(report:ChartReport,key=""):Breakout[]{
   const eligible=allStructures(report);
   const selected=eligible.find(e=>structureKey(e)===key);
   if(selected)return [selected];
   const bars=report.candles??[],last=bars[bars.length-1]?.[0]??0;
-  const rank=(e:Breakout)=>Number(!!e.retest)*10+Math.min(4,e.zone.clusters.length)-
-    Math.floor((last-e.time)/(48*3600000))*2;
-  eligible.sort((a,b)=>rank(b)-rank(a)||b.time-a.time||b.zone.score-a.zone.score);
+  eligible.sort((a,b)=>structureRank(b,last)-structureRank(a,last)||b.time-a.time||b.zone.score-a.zone.score);
   return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }

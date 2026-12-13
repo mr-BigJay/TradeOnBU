@@ -99,7 +99,7 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             line(z.line,z.half_width,col,[7,5],e.time);
             ctx.save();
             ctx.globalAlpha*=.4;
-            const extension=lineSamples(bars,z.line).filter(s=>s.time>=e.time)
+            const extension=lineSamples(bars,z.line,e.retest??e.time).filter(s=>s.time>=e.time)
               .map(point).filter((p):p is XY=>p!==null);
             path(extension,col,[3,5]);
             ctx.restore();
