@@ -81,7 +81,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
-    if not MIN_ANGLE <= angle <= MAX_ANGLE:
+    if not (6 if compact=="validated" else MIN_ANGLE) <= angle <= MAX_ANGLE:
         return None
     width = 0.15*scale
     line = [[bars[a].time_ms, sign*edge[a]], [bars[b].time_ms, sign*edge[b]]]
@@ -94,6 +94,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     for i in range(a, len(bars)):
         level = edge[a]+slope*(bars[i].time_ms-origin)/HOUR
         outer = closes[i]-level > width
+        if compact=="validated" and closes[i]-level > scale:
+            return None
         if outer and prev_outside:
             return None
         prev_outside = outer
@@ -156,7 +158,19 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     second_radius = scales.get(b, 4)
     gap_score = spacing_score(span)/2
     if compact:
-        if bars[-1].time_ms-bars[contacts[-1]].time_ms > 72*HOUR:
+        max_age = 72
+        if compact=="validated":
+            # An isolated spike or a just-forming touch cannot renew a stale line.
+            confirmed = [c["last"] for c,r in zip(clusters,reactions)
+                         if r>=1.5 and c["raw"]>c["wicks"]]
+            if angle<MIN_ANGLE and len(confirmed)<3:
+                return None
+            if len(confirmed)>=3:
+                max_age = 120
+            last = max([b,*confirmed])
+            if bars[-1].time_ms-bars[last].time_ms > min(max_age,2*elapsed)*HOUR:
+                return None
+        if bars[-1].time_ms-bars[contacts[-1]].time_ms > max_age*HOUR:
             return None
         gap_score = 10 - max(0,48-elapsed)/6 - max(0,elapsed-120)/6
     angle_score = 10*max(.5,1-max(0,25-angle,angle-35)/20)
@@ -347,7 +361,7 @@ def structural_backfill(bars,compact=False):
                 if scale<=0 or elapsed<=0:
                     continue
                 slope = (edge[b]-edge[a])/elapsed
-                if not MIN_ANGLE<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
+                if not (6 if compact=="validated" else MIN_ANGLE)<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
                     continue
                 previous = False
                 for i in range(b+1,min(len(bars),a+LOOKBACK-11)):

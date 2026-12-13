@@ -5,8 +5,8 @@ from app.services import trendline_breakout as w
 from app.domain.candles import Candle
 
 def replay(rows, case):
-    w.ENTRY_ENGINE = 12 if case in ("both","risk") else 11
-    w.COMPACT = case in ("both","pivot")
+    w.ENTRY_ENGINE = 12 if case in ("both","risk","validated") else 11
+    w.COMPACT = "validated" if case=="validated" else case in ("both","pivot")
     q = [Candle(*r[1:5],r[0]) for r in rows]
     assert len(q)%4==0 and q[0].time_ms%w.HOUR==0
     assert all(b.time_ms-a.time_ms==900000 for a,b in zip(q,q[1:]))
