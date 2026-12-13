@@ -56,7 +56,7 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
 def test_v14_pivot_limit_elapsed_hours():
     from app.services.trendline_structure import valid_span
     bars = [bar(i, 100) for i in range(169)]
-    for i, expected in ((23, False), (24, True), (120, True), (121, False), (168, False)):
+    for i, expected in ((23, False), (24, True), (96, True), (97, False), (168, False)):
         assert valid_span(bars, 0, i, "v14") == expected
     assert valid_span(bars, 0, 168, "validated")
     assert valid_span(bars, 0, 168, True)
@@ -66,10 +66,37 @@ def test_v14_pivot_limit_elapsed_hours():
 def test_v14_migration_drops_stale_setup(monkeypatch):
     from app.services import trendline_breakout as worker
     monkeypatch.setattr(worker, "COMPACT", "v14")
-    for hours in (120, 121):
-        setup = dict(engine=14, zone=dict(line=[[0, 120], [hours*HOUR, 110]], span=hours))
+    for hours in (96, 97):
+        setup = dict(engine=14, swing={"price": 99}, zone=dict(line=[[0, 120], [hours*HOUR, 110]], span=hours))
         state = dict(compact="validated", detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
-        assert bool(state["setup"]) == (hours == 120)
+        assert bool(state["setup"]) == (hours == 96)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
+
+
+@pytest.mark.parametrize("sign", [1,-1])
+def test_hourly_swing_stop_and_reward_floor(sign):
+    side = "LONG" if sign == 1 else "SHORT"
+    def candle(i, edge):
+        a,b = 100-sign*edge,100+sign
+        return Candle(100,max(a,b),min(a,b),100,i*HOUR)
+    rows = [candle(i,edge) for i,edge in enumerate([1,2,5,2,1])]
+    assert v.breakout_swing(rows[:-1],side) is None
+    swing = v.breakout_swing(rows,side)
+    assert swing == dict(price=100-sign*5,time=2*HOUR)
+    history = [candle(i+5,x) for i,x in enumerate([1,2,3,2,1])]
+    lows = [sign*100-x for x in [1,2,3,2,1]]
+    setup = dict(engine=14,side=side,start=5*HOUR,swing=swing,line=[],
+                 zone={"half_width":.1},hourly_atr=4,barriers=[sign*100+5.7])
+    def plan():
+        return entry.structural_exit(setup,history,lows,sign,sign*100,1,sign*100)
+    trade,_ = plan()
+    assert trade["stop"] == pytest.approx(100-sign*5.6)
+    assert trade["target"] == pytest.approx(100+sign*5.6)
+    setup["barriers"] = [sign*100+5.6]
+    assert plan()[0] is None
+    setup["swing"] = None
+    assert plan()[1]=="missing_hourly_swing"
+    setup["swing"] = dict(price=100-sign*2)
+    assert plan()[1]=="invalidated_swing"

@@ -70,7 +70,9 @@ def refresh_zones(state, bars):
 
 
 def migrate_detector(state, history):
-    if state.get("detector_version") == DETECTOR_VERSION and state.get("compact",False)==COMPACT:
+    if state.get("detector_version") == DETECTOR_VERSION and state.get("compact",False)==COMPACT and (
+        COMPACT != "v14" or state.get("pivot_cap_ms") == V14_MAX_SPAN
+    ):
         return
     previous_version = state.get("detector_version")
     # Preserve open trades and journal. Revalidate pending anchors under
@@ -79,10 +81,14 @@ def migrate_detector(state, history):
     zone = setup.get("zone") or {}
     anchors = zone.get("line") or []
     if COMPACT == "v14":
+        state["pivot_cap_ms"] = V14_MAX_SPAN
         for key in ("v14_pending", "v14_breaks", "breakout_probe"):
             state.pop(key, None)
         if not state.get("position") and setup and (
             len(anchors) != 2 or anchors[1][0] - anchors[0][0] > V14_MAX_SPAN
+            or any(b["first"]-a["last"] > V14_MAX_SPAN for a,b in
+                   zip(zone.get("clusters", []), zone.get("clusters", [])[1:]))
+            or (setup.get("engine") == 14 and "swing" not in setup)
         ):
             state["setup"] = None
     available = {bar.time_ms for bar in history[-LOOKBACK:]}
@@ -346,6 +352,10 @@ def hourly(book,symbol,bars,i,enabled):
         if winners:
             state["setup"] = entry11.arm(winners[0],bars[:i+1])
             state["setup"]["engine"] = ENTRY_ENGINE
+            if ENTRY_ENGINE == 14:
+                state["setup"]["swing"] = entry14.breakout_swing(
+                    bars[:i+1], state["setup"]["side"]
+                )
             state.pop("entry_cancel",None)
         return
     if state.get("setup"):
