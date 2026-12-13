@@ -20,6 +20,7 @@ COLLINEAR_SCORE_TOLERANCE = 2.0
 DETECTOR_VERSION = 10
 MIN_SCORE = 70
 MIN_ANGLE = 15
+V14_MIN_ANGLE = 20
 MAX_ANGLE = 50
 MAX_TOUCH_AGE = 240
 
@@ -74,6 +75,11 @@ def spacing_score(span):
     return 20*min(1.0,span/50)
 
 
+def accepted_angle(angle, compact):
+    minimum = V14_MIN_ANGLE if compact == "v14" else (6 if compact == "validated" else MIN_ANGLE)
+    return minimum <= angle <= MAX_ANGLE
+
+
 def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None, compact=False):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
@@ -82,7 +88,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
-    if not (6 if compact in ("validated", "v14") else MIN_ANGLE) <= angle <= MAX_ANGLE:
+    if not accepted_angle(angle, compact):
         return None
     width = 0.15*scale
     line = [[bars[a].time_ms, sign*edge[a]], [bars[b].time_ms, sign*edge[b]]]
@@ -365,7 +371,7 @@ def structural_backfill(bars,compact=False):
                 if scale<=0 or elapsed<=0:
                     continue
                 slope = (edge[b]-edge[a])/elapsed
-                if not (6 if compact in ("validated", "v14") else MIN_ANGLE)<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
+                if not accepted_angle(degrees(atan(-10*slope/scale)), compact):
                     continue
                 previous = False
                 for i in range(b+1,min(len(bars),a+LOOKBACK-11)):
