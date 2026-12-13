@@ -1,0 +1,53 @@
+import pytest
+from app.domain.candles import Candle
+from app.services import trendline_v14 as v, trendline_v11 as entry
+from app.services.trendline_structure import HOUR
+
+
+def bar(i, close):
+    return Candle(100, max(100,close), min(100,close), close, i*HOUR)
+
+
+def zone(price=100):
+    return dict(line=[[0,price],[HOUR,price]],confirmed=True,half_width=.5,atr=2)
+
+
+@pytest.mark.parametrize("kind,side,sign",[("LOW","LONG",-1),("HIGH","SHORT",1)])
+def test_opposing_break_requires_two_closes_and_clears_on_reclaim(kind,side,sign):
+    state={"zones":{kind:zone()}}
+    v.observe(state,bar(0,100),bar(1,100+sign))
+    assert not v.blocked(state,side)
+    state["zones"]={}
+    v.observe(state,bar(1,100+sign),bar(2,100+sign))
+    assert v.blocked(state,side)
+    assert not v.blocked(state,"SHORT" if side=="LONG" else "LONG")
+    v.update_context(state,bar(3,100-sign))
+    assert not v.blocked(state,side)
+
+
+def test_primary_and_break_buffer():
+    p=dict(kind="HIGH",zone=zone())
+    assert not v.valid_break(p,bar(1,100.6),None)
+    assert not v.valid_break(p,bar(1,101),zone(102))
+    assert v.valid_break(p,bar(1,101),zone())
+
+
+def test_context_expires():
+    state={"v14_breaks":{"LOW":dict(time=0,zone=zone())}}
+    v.update_context(state,bar(48,99))
+    assert not v.blocked(state,"LONG")
+
+
+@pytest.mark.parametrize("sign",[1,-1])
+def test_trigger_strictly_beyond_wick(sign,monkeypatch):
+    def c(i,o,h,l,close):
+        vals=[100+sign*x for x in (o,h,l,close)]
+        return Candle(vals[0],max(vals),min(vals),vals[3],i*entry.STEP)
+    setup=dict(engine=14,start=14*entry.STEP,expires=20*entry.STEP,
+               side="LONG" if sign==1 else "SHORT",line=zone()["line"],
+               zone=zone(),hourly_atr=4)
+    rows=[c(i,0,1,-1,0) for i in range(14)]+[c(14,0,1,-1.2,.1)]
+    monkeypatch.setattr(entry,"structural_exit",lambda *a:("triggered",None))
+    for price in (.8,1,1.1):
+        trade,_=entry.decision(setup,rows+[c(15,0,1.2,-.5,price)])
+        assert bool(trade)==(price>1)
