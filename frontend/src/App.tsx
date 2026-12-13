@@ -1,3 +1,4 @@
+import { Trendline15m } from "./Trendline15m";
 import { MarketHubPage } from "./MarketHubPage";
 import { SRPage } from "./SRPage";
 import { TrendlinePage } from "./TrendlinePage";
@@ -15,7 +16,7 @@ import { TelegramSettingsPage } from "./TelegramSettingsPage";
 import { OpportunitiesPage } from "./OpportunitiesPage";
 import { PositionPage, type PositionPrefill } from "./PositionPage";
 
-type Page = "hub" | "sr" | "trendline" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
+type Page = "trendline-15m" | "hub" | "sr" | "trendline" | "rangebreak" | "silver" | "gold" | "menu" | "bitunix" | "behdark" | "outlook" | "analysis" | "opportunities" | "chatgpt" | "telegram" | "position";
 
 type NavItem = { id: Page; label: string; short: string };
 
@@ -31,6 +32,7 @@ const MENU: NavItem[] = [
   { id: "hub", label: "مرکز داده بازار", short: "MD" },
   { id: "sr", label: "S&R", short: "SR" },
   { id: "trendline", label: "ترندلاین", short: "TL" },
+  { id: "trendline-15m", label: "ترندلاین-15", short: "15m" },
   { id: "silver", label: "ربات نقره آلپاری", short: "Ag" },
   { id: "gold", label: "ربات طلای آلپاری", short: "Au" },
   { id: "rangebreak", label: "RangeBreak A/B", short: "RB" },
@@ -162,7 +164,7 @@ export default function App() {
         </nav>
       </header>
 
-      <main className={(page === "trendline" || page === "sr") ? "app-main tl-main" : page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
+      <main className={(page === "trendline-15m" || page === "trendline" || page === "sr") ? "app-main tl-main" : page === "position" || page === "bitunix" ? "app-main app-main--positions" : "app-main"}>
         {page === "menu" && (
           <section className="card">
             <h1>منو</h1>
@@ -174,6 +176,7 @@ export default function App() {
         {page === "silver" && <SilverReportPage />}
         {page === "gold" && <GoldReportPage />}
         {page === "trendline" && <TrendlinePage />}
+        {page === "trendline-15m" && <Trendline15m />}
         {page === "hub" && <MarketHubPage />}
         {page === "sr" && <SRPage />}
         {page === "rangebreak" && <RangeBreakPage />}

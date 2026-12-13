@@ -40,6 +40,17 @@ services:
       retries: 5
       start_period: 40s
 
+  trendline-15m:
+    profiles: ["15m"]
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.trendline15m_worker"]
+    environment:
+      MARKET_HUB: "1"
+      DATA_DIR: /app/data
+    volumes:
+      - ./data/trendline-15m:/app/data/trendline-15m
+
   trendline-paper:
     build: .
     restart: unless-stopped
