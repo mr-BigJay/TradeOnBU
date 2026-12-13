@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
-import { cleanTrends, type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts, structuralHistory, allStructures, structureKey } from "./trendlineChartModel";
+import { referenceTrend, cleanTrends, type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts, structuralHistory, allStructures, structureKey } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
 type Drawing = {mode:"trend"|"horizontal"|"vertical";a:Point;b:Point};
@@ -112,7 +112,10 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             ctx.restore();
           }
         }
-        const selected=r.position?.line??r.setup?.line;
+        const ref=referenceTrend(r);
+        if(state.showZones&&!state.showBroken&&!state.showStructure&&ref)
+          line(ref.line,0,"#f7bb60",[4,4],ref.end);
+        const selected=ref?.line;
         if(state.showZones&&state.showBroken&&validLine(selected))line(selected,0,"#f7bb60",[4,4]);
         const probe=r.breakout_probe;
         if(probe&&validLine(probe.zone.line)){

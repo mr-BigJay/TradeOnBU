@@ -89,7 +89,7 @@ describe("automatic trend selection",()=>{
   it("ignores raw noisy candles and weak structures",()=>{
     const z=make();
     expect(pick({...z,clusters:z.clusters.map(c=>({...c,raw:50,reaction_atr:.2}))})).toEqual([]);
-    expect(pick({...z,score:79})).toEqual([]);
+    expect(pick({...z,score:69})).toEqual([]);
     expect(pick({...z,confirmed:false})).toEqual([]);
   });
   it("removes close copies, shared pivots and opposite trends",()=>{
@@ -104,4 +104,19 @@ describe("automatic trend selection",()=>{
     expect(result[0].alternatives).toHaveLength(1);
     expect(result[0].alternatives?.[0].role).toBe("SECONDARY");
   });
+});
+
+import {referenceTrend} from "./trendlineChartModel";
+it("preserves the BTC short reference even without active zones",()=>{
+  const line:Zone["line"]=[[0,41000],[72*H,46000]];
+  const position={line,side:"SHORT" as const,entry:47482.3,opened:95*H,stop:48815.58,target:44815.74};
+  expect(referenceTrend({position})).toEqual({line,end:95*H});
+});
+it("falls back to a confirmed pair but never stacks copies on a trade",()=>{
+  const z:Zone={kind:"LOW",line:[[0,100],[45*H,105]],span:45,angle:30,
+    atr:1,half_width:.15,score:76,confirmed:true,last_touch:45*H,
+    clusters:[0,45].map(i=>({first:i*H,last:i*H,raw:1,reaction_atr:2}))};
+  const r:ChartReport={candles:[[60*H,1,1,1,1]],zones:{LOW:z}};
+  expect(cleanTrends(r)).toHaveLength(1);
+  expect(cleanTrends({...r,setup:{line:z.line}})).toHaveLength(0);
 });
