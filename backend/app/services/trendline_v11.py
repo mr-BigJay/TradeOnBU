@@ -81,9 +81,18 @@ def structural_exit(setup, history, lows, sign, entry, atr, level):
                            for c in history[j+1:])-lows[j] >= atr), None)
     if anchor is None:
         return None,None
+    v14 = setup.get("engine") == 14
+    if v14:
+        swing = setup.get("swing")
+        if not swing:
+            return None, "missing_hourly_swing"
+        if any(low <= sign*swing["price"] for low,c in zip(lows, history)
+               if c.time_ms >= setup["start"]):
+            return None, "invalidated_swing"
+        anchor = min(anchor, sign*swing["price"])
     stop = min(anchor,level-setup["zone"]["half_width"])-max(.35*atr,.15*hourly)
     risk = entry-stop
-    if not 0 < risk <= 1.5*hourly:
+    if risk <= 0 or (not v14 and risk > 1.5*hourly):
         return None,None
     post = [c for c in history if c.time_ms >= setup["start"]]
     barrier = min((v for v in setup["barriers"] if v>entry
@@ -91,9 +100,10 @@ def structural_exit(setup, history, lows, sign, entry, atr, level):
     if barrier is None:
         return None,None
     target = min(barrier-.1*atr, entry+2*risk)
-    if target-entry < 1.5*risk or min(sign*stop,sign*target)<=0:
+    if target-entry < (1 if v14 else 1.5)*risk or min(sign*stop,sign*target)<=0:
         return None,None
     return dict(engine=setup.get("engine",12),model="Structural",side=setup["side"],line=setup["line"],
                 zone=setup["zone"],opened=history[-1].time_ms+STEP,
                 next_bar=history[-1].time_ms+STEP,entry=sign*entry,anchor=sign*anchor,
-                atr15=atr,stop=sign*stop,target=sign*target,barrier=sign*barrier),None
+                atr15=atr,stop=sign*stop,target=sign*target,barrier=sign*barrier,
+                **({"swing":setup["swing"]} if v14 else {})),None

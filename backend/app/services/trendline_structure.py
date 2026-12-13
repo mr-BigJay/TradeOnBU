@@ -7,7 +7,7 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
-V14_MAX_SPAN = 5 * 24 * HOUR
+V14_MAX_SPAN = 4 * 24 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
@@ -123,6 +123,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 # split a cluster just because the previous candle was volatile.
                 required = 4 if excursion>=3 else 8 if excursion>=2.5 else 12
                 if gap>=required and excursion>=2:
+                    if compact == "v14" and bars[i].time_ms-bars[last["last"]].time_ms > V14_MAX_SPAN:
+                        return None
                     clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
                 elif wick:
                     previous_contact = contacts[-1]

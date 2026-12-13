@@ -39,3 +39,16 @@ def valid_break(probe, bar, primary):
         return False
     # Do not trade through an unbroken primary envelope on a secondary signal.
     return not primary or not primary["confirmed"] or outside(primary,bar,kind)
+
+
+def breakout_swing(hourly, side):
+    """Last intact 2+2 hourly pivot known at the breakout close, including wicks."""
+    bars = hourly[-27:]
+    sign = 1 if side == "LONG" else -1
+    edges = [c.low if sign == 1 else -c.high for c in bars]
+    for i in range(len(bars)-3, 1, -1):
+        if bars[-1].time_ms - bars[i].time_ms > 24*HOUR:
+            break
+        if edges[i] <= min(edges[i-2:i]) and edges[i] < min(edges[i+1:]):
+            return dict(price=sign*edges[i], time=bars[i].time_ms)
+    return None
