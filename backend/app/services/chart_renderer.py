@@ -267,7 +267,8 @@ def render_ict_chart_png(
         label = f"{plan['strategy']} {plan['direction']} watch {_format_price(lo)}–{_format_price(hi)}"
         ax.axhspan(lo, hi, color=color, alpha=.16, label=label)
         midpoint = (lo + hi) / 2
-        ax.plot([last_x, last_x+5, last_x+10], [live_price, midpoint, plan["target"]],
+        stride = 2 if interval == "4h" else 5
+        ax.plot([last_x, last_x+stride, last_x+2*stride], [live_price, midpoint, plan["target"]],
                 linestyle=":", color=color, alpha=.8)
     if watch:
         ax.legend(loc="upper left", fontsize=7, ncol=2)
@@ -288,6 +289,8 @@ def render_ict_chart_png(
             )
 
     forecast = (trade_levels or {}).get("forecast")
+    if not watch and not trade_levels and overlays.get("forecast_scenarios"):
+        forecast = overlays["forecast_scenarios"][0]
     if forecast and live_price > 0:
         level, target = forecast["level"], forecast.get("target")
         path = [live_price, level["price"]]
@@ -298,7 +301,8 @@ def render_ict_chart_png(
             edge = level["high"] if sign == 1 else level["low"]
             path.insert(1, edge + sign*(level["high"]-level["low"])*.5)
         ax.axhspan(level["low"], level["high"], color="#a78bfa", alpha=.15)
-        ax.plot([last_x + i*6 for i in range(len(path))], path, "--o",
+        stride = 2 if interval == "4h" else 6
+        ax.plot([last_x + i*stride for i in range(len(path))], path, "--o",
                 color="#e9d5ff", label="4H conditional outlook")
         ax.legend(loc="upper left")
     if trade_levels and live_price > 0:

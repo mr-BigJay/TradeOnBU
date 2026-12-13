@@ -183,6 +183,7 @@ def _chart_overlays_from_ai(structured: dict[str, Any]) -> dict[str, Any]:
     overlays["hourly_watch"] = (structured.get("analyst_summary") or {}).get("hourly_watch") or {}
     overlays["market_scenario"] = (structured.get("analyst_summary") or {}).get("market_scenario") or {}
     summary = structured.get("analyst_summary") or {}
+    overlays["forecast_scenarios"] = summary.get("forecast_scenarios") or []
     overlays["chart_patterns"] = list(summary.get("chart_patterns") or []) + list(summary.get("recent_broken_drawings") or [])
     return overlays
 
@@ -284,6 +285,8 @@ async def _deliver_ai_telegram(
         try:
             summary = draft.structured["analyst_summary"]
             overview = {
+                "hourly_watch": summary.get("hourly_watch") or {},
+                "forecast_scenarios": summary.get("forecast_scenarios") or [],
                 "major_zones": [z for z in summary.get("outlook_major_levels") or []
                                 if z.get("timeframe") == "4h"],
                 "chart_patterns": [p for p in summary.get("chart_patterns") or []
