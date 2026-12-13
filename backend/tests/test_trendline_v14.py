@@ -56,22 +56,30 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
 def test_v14_pivot_limit_elapsed_hours():
     from app.services.trendline_structure import valid_span
     bars = [bar(i, 100) for i in range(169)]
-    for i, expected in ((23, False), (24, True), (96, True), (97, False), (168, False)):
+    for i, expected in ((23, False), (24, True), (72, True), (73, False), (96, False), (168, False)):
         assert valid_span(bars, 0, i, "v14") == expected
     assert valid_span(bars, 0, 168, "validated")
     assert valid_span(bars, 0, 168, True)
     assert not valid_span(bars[:24] + [bar(121, 100)], 0, 24, "v14")
 
 
+def test_v14_quarter_hour_limit():
+    from app.services.trendline_structure import valid_span
+    bars = [Candle(100, 100, 100, 100, i * HOUR // 4) for i in range(290)]
+    assert valid_span(bars, 0, 288, "v14")
+    assert not valid_span(bars, 0, 289, "v14")
+
+
 def test_v14_migration_drops_stale_setup(monkeypatch):
     from app.services import trendline_breakout as worker
     monkeypatch.setattr(worker, "COMPACT", "v14")
-    for hours in (96, 97):
+    for hours in (72, 73, 96):
         setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-35, line=[[0, 120], [hours*HOUR, 110]], span=hours))
-        state = dict(compact="validated", detector_version=worker.DETECTOR_VERSION,
+        state = dict(compact="v14", pivot_cap_ms=96*HOUR, min_angle=30, max_angle=65, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
-        assert bool(state["setup"]) == (hours == 96)
+        assert state["pivot_cap_ms"] == 72*HOUR
+        assert bool(state["setup"]) == (hours == 72)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
 
 
@@ -118,7 +126,7 @@ def test_v14_angle_upgrade(monkeypatch):
     for angle in (-10.23, 10.23, -20, 20, -30, 30, 65, -65, 66):
         setup = dict(engine=14, swing={"price":99}, zone=dict(
             angle=angle,line=[[0,120],[60*HOUR,110]],span=60))
-        state = dict(compact="v14", pivot_cap_ms=96*HOUR, detector_version=worker.DETECTOR_VERSION,
+        state = dict(compact="v14", pivot_cap_ms=72*HOUR, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i,100) for i in range(80)])
         assert bool(state["setup"]) == (30 <= abs(angle) <= 65)
