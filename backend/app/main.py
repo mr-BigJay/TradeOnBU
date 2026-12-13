@@ -22,6 +22,7 @@ from app.routes import bitunix_dashboard as bitunix_dashboard_routes
 from app.routes import gold_report, silver_report
 from app.routes import rangebreak_report
 from app.routes import trendline, sr, market_hub
+from app.routes import trendline15m
 from app.routes import behdark as behdark_routes
 from app.routes import daily_outlook as daily_outlook_routes
 from app.routes import auth as auth_routes
@@ -265,6 +266,7 @@ app.include_router(gold_report.router)
 app.include_router(silver_report.router)
 app.include_router(rangebreak_report.router)
 app.include_router(trendline.router)
+app.include_router(trendline15m.router)
 app.include_router(sr.router)
 app.include_router(market_hub.router)
 app.include_router(daily_outlook_routes.router)
