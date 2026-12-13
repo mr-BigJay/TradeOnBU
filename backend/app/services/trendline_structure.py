@@ -7,7 +7,7 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
-V14_MAX_SPAN = 4 * 24 * HOUR
+V14_MAX_SPAN = 3 * 24 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
