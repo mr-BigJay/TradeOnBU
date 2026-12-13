@@ -297,11 +297,11 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
       updateVisibleCount();
       prices.current.forEach(p=>series.removePriceLine(p));prices.current=[];
       const p=report.position;
-      const levels=p?[[p.entry,"ENTRY","#60a5fa"],[p.stop,"SL","#ef5350"],[p.target,"TP","#26a69a"]] as const:[];
+      const levels=p?[[p.entry,"ENTRY","#60a5fa"],[p.stop,"SL","#ef5350"],...(p.tp1?[[p.tp1,"TP1","#26a69a"] as const]:[]),[p.target,p.tp1?"TP2":"TP","#26a69a"]] as const:[];
       for(const [price,title,color] of levels)prices.current.push(series.createPriceLine({price,title,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true}));
       const trigger=report.setup?.peak??report.setup?.trough;
       if(trigger!=null)prices.current.push(series.createPriceLine({price:trigger,title:"TRIGGER",color:"#f7bb60",lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true}));
-      const marker=p ? Math.floor((p.opened-(p.engine===8?1:0))/3600000)*3600000 : 0;
+      const marker=p ? Math.floor((p.opened-(p.engine===8||p.engine===11?1:0))/3600000)*3600000 : 0;
       if(p&&data.some(b=>b[0]===marker))series.setMarkers([{time:utc(marker),position:p.side==="SHORT"?"aboveBar":"belowBar",shape:p.side==="SHORT"?"arrowDown":"arrowUp",color:p.side==="SHORT"?"#ef5350":"#26a69a",text:p.side??"LONG"}]);else series.setMarkers([]);
       overlayRef.current?.refresh();
     }catch(e){setError(e instanceof Error?e.message:String(e));}

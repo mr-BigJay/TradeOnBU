@@ -40,7 +40,7 @@ def snapshot(symbol: str = "BTCUSDT"):
     groups=book["groups"]
     symbols=groups["crypto"]+groups["stocks"]
     retired=[s for s in book["states"] if s not in symbols]
-    data=dict(symbols=symbols,retired=retired,groups=groups,account=account(book),
+    data=dict(entry_engine=book.get("entry_engine",8),symbols=symbols,retired=retired,groups=groups,account=account(book),
               error=book["errors"].get(symbol),checked=book["checked"])
     data["markets"] = [
         market_row(s, book["states"].get(s, {}), group, book["errors"].get(s))
@@ -92,7 +92,7 @@ def estimated_net(position, price):
         return None
     ratio = price / entry
     direction = -1 if position.get("side") == "SHORT" else 1
-    return NOTIONAL * (direction * (ratio - 1) - COST * (1 + ratio))
+    return position.get("realized",0) + NOTIONAL * (position.get("remaining",1)*(direction*(ratio-1)-COST*ratio)-COST)
 
 
 @router.get("/api/gui/trendline/trades")

@@ -45,6 +45,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.services.trendline_breakout"]
     environment:
+      TRENDLINE_ENTRY_ENGINE: ${TRENDLINE_ENTRY_ENGINE:-8}
       MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
     volumes:
