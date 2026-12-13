@@ -47,9 +47,11 @@ def decision(setup, history):
         # A higher low / lower high and reclaim of the pivot body
         # confirms rejection without chasing the end of a long wick.
         trigger = max(sign*pivot.close, sign*min(pivot.high,max(pivot.low,pivot.open)))
+        if setup.get("engine")==14:
+            trigger = sign*pivot.high if sign==1 else -pivot.low
         if entry <= trigger:
             return None, None
-        if setup.get("engine")==12:
+        if setup.get("engine") in (12,14):
             return structural_exit(setup,history,lows,sign,entry,atr,sign*projected(line,b.time_ms))
         stop = lows[i]-.3*atr
         risk = entry-stop
@@ -91,7 +93,7 @@ def structural_exit(setup, history, lows, sign, entry, atr, level):
     target = min(barrier-.1*atr, entry+2*risk)
     if target-entry < 1.5*risk or min(sign*stop,sign*target)<=0:
         return None,None
-    return dict(engine=12,model="Structural",side=setup["side"],line=setup["line"],
+    return dict(engine=setup.get("engine",12),model="Structural",side=setup["side"],line=setup["line"],
                 zone=setup["zone"],opened=history[-1].time_ms+STEP,
                 next_bar=history[-1].time_ms+STEP,entry=sign*entry,anchor=sign*anchor,
                 atr15=atr,stop=sign*stop,target=sign*target,barrier=sign*barrier),None

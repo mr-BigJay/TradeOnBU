@@ -1,7 +1,7 @@
 """Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
 from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill
-from app.services import trendline_entry as entry8, trendline_v11 as entry11
+from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
 import logging
 from copy import deepcopy
@@ -18,7 +18,8 @@ from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
 ENTRY_ENGINE = int(os.getenv("TRENDLINE_ENTRY_ENGINE","8"))
-COMPACT = ENTRY_ENGINE == 12
+COMPACT = "validated" if ENTRY_ENGINE==14 else ENTRY_ENGINE == 12
+V14_FILTERS = "all"
 REPORT = Path(os.getenv("DATA_DIR", "data")) / "trendline-paper.json"
 
 
@@ -82,7 +83,7 @@ def migrate_detector(state, history):
              and all(anchor[0] in available for anchor in anchors))
     # Old pending signals belong to the previous ranking policy. Existing
     # open positions and closed history are preserved exactly.
-    if not state.get("position") and (previous_version in (4, 5) or (not valid and setup.get("engine") not in (8,11,12))):
+    if not state.get("position") and (previous_version in (4, 5) or (not valid and setup.get("engine") not in (8,11,12,14))):
         state["setup"] = None
     if previous_version not in (7,9):
         state.pop("breakout_probe", None)
@@ -314,21 +315,27 @@ def process(book, symbol, bars, i, enabled, partial=False):
 
 
 def quarter_active(state):
-    return (state.get("position") or state.get("setup") or {}).get("engine") in (8,11,12)
+    return (state.get("position") or state.get("setup") or {}).get("engine") in (8,11,12,14)
 
 
 def hourly(book,symbol,bars,i,enabled):
     state = book["states"][symbol]
+    previous_zones = state.get("zones") or {}
+    if ENTRY_ENGINE==14:
+        entry14.observe(state,bars[i-1] if i else None,bars[i])
     if quarter_active(state):
         state.update(cursor=bars[i].time_ms,mark=bars[i].close)
         refresh_zones(state,bars[max(0,i+1-LOOKBACK):i+1])
         return
-    if ENTRY_ENGINE in (11,12):
+    if ENTRY_ENGINE in (11,12,14):
         state.pop("breakout_probe",None)
     process(book,symbol,bars,i,enabled)
-    if ENTRY_ENGINE in (11,12) and state.get("breakout_probe"):
+    if ENTRY_ENGINE in (11,12,14) and state.get("breakout_probe"):
         probe = state.pop("breakout_probe")
-        winners = strongest([probe,*probe.get("others",[])])
+        options = [probe,*probe.get("others",[])]
+        if ENTRY_ENGINE==14 and V14_FILTERS in ("break","all"):
+            options = [p for p in options if entry14.valid_break(p,bars[i],previous_zones.get(p["kind"]))]
+        winners = strongest(options)
         if winners:
             state["setup"] = entry11.arm(winners[0],bars[:i+1])
             state["setup"]["engine"] = ENTRY_ENGINE
@@ -376,10 +383,12 @@ def quarter(book,symbol,rows,i,enabled,mode="AB",partial=False):
     if i<14:
         raise ValueError("Insufficient ATR history")
     history = rows[max(0,i-24):i+1]
-    if current.get("engine") in (11,12):
+    if current.get("engine") in (11,12,14):
         trade,reason = entry11.decision(current,history)
     else:
         trade,reason = entry8.decision(current,history,mode)
+    if trade and current.get("engine")==14 and V14_FILTERS=="all" and entry14.blocked(state,trade["side"]):
+        trade,reason = None,"opposing_break"
     if trade:
         if not enabled:
             reason = "missed_close"
