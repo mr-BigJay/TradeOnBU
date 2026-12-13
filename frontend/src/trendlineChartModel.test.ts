@@ -78,45 +78,24 @@ it("prefers a broad multi-day move to a later internal retest on either side",()
   }
 });
 
-import {cleanTrends} from "./trendlineChartModel";
-describe("automatic trend selection",()=>{
-  const make=(offset=0,shift=0):Zone=>({
-    kind:"HIGH",line:[[0,110+offset],[72*H,100+offset]],span:72,angle:-30,
-    half_width:.15,atr:1,score:90,confirmed:true,last_touch:(72+shift)*H,
-    clusters:[0,36,72].map(t=>({first:(t+shift)*H,last:(t+shift)*H,raw:1,reaction_atr:2}))
-  });
-  const pick=(high:Zone,low?:Zone)=>cleanTrends({candles:[[96*H,1,1,1,1]],zones:{HIGH:high,LOW:low}});
-  it("ignores raw noisy candles and weak structures",()=>{
-    const z=make();
-    expect(pick({...z,clusters:z.clusters.map(c=>({...c,raw:50,reaction_atr:.2}))})).toEqual([]);
-    expect(pick({...z,score:69})).toEqual([]);
-    expect(pick({...z,confirmed:false})).toEqual([]);
-  });
-  it("removes close copies, shared pivots and opposite trends",()=>{
-    const z=make();
-    const result=pick({...z,alternatives:[make(.2,8),make(2)]},
-      {...z,kind:"LOW",line:[[0,90],[72*H,96]],score:86});
-    expect(result).toHaveLength(1);
-    expect(result[0].alternatives).toEqual([]);
-  });
-  it("keeps only one independent secondary",()=>{
-    const result=pick({...make(),alternatives:[make(2,8),make(4,16)]});
-    expect(result[0].alternatives).toHaveLength(1);
-    expect(result[0].alternatives?.[0].role).toBe("SECONDARY");
-  });
+import {trendLayers} from "./trendlineChartModel";
+it("keeps PR206 candidates without score, reaction or contact gates",()=>{
+  const z={line:[[0,100],[H,102]],score:71,clusters:[]} as unknown as Zone;
+  expect(trendLayers({zones:{LOW:z}}).zones[0].line).toEqual(z.line);
 });
-
-import {referenceTrend} from "./trendlineChartModel";
-it("preserves the BTC short reference even without active zones",()=>{
-  const line:Zone["line"]=[[0,41000],[72*H,46000]];
-  const position={line,side:"SHORT" as const,entry:47482.3,opened:95*H,stop:48815.58,target:44815.74};
-  expect(referenceTrend({position})).toEqual({line,end:95*H});
-});
-it("falls back to a confirmed pair but never stacks copies on a trade",()=>{
-  const z:Zone={kind:"LOW",line:[[0,100],[45*H,105]],span:45,angle:30,
-    atr:1,half_width:.15,score:76,confirmed:true,last_touch:45*H,
-    clusters:[0,45].map(i=>({first:i*H,last:i*H,raw:1,reaction_atr:2}))};
-  const r:ChartReport={candles:[[60*H,1,1,1,1]],zones:{LOW:z}};
-  expect(cleanTrends(r)).toHaveLength(1);
-  expect(cleanTrends({...r,setup:{line:z.line}})).toHaveLength(0);
+it("shares two slots across trade, history and active overlays",()=>{
+  const z={line:[[0,100],[H,102]],score:79,clusters:[{},{},{}]} as Zone;
+  const down:Zone={...z,line:[[0,110],[H,109]]};
+  const e:Breakout={time:2*H,first_close:H,side:"LONG",zone:down};
+  const r:ChartReport={candles:bars,zones:{HIGH:down,LOW:{...z,alternatives:[z]}},
+    setup:{line:[[0,90],[H,98]]},chart_breakouts:[e],structural_breaks:[e]};
+  const opts={showZones:true,showStructure:true,showBroken:true,structureId:""};
+  const a=trendLayers(r,opts);
+  expect(a.selected).toEqual(r.setup?.line);
+  expect(a.zones).toEqual([{...z,alternatives:[]}]);
+  expect([...a.history,...a.structures]).toHaveLength(0);
+  const b=trendLayers(r,{...opts,structureId:structureKey(e)});
+  expect(b.structures).toEqual([e]);
+  expect(b.selected).toBeUndefined();
+  expect([...b.history,...b.zones]).toHaveLength(0);
 });

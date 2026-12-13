@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, LineStyle, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp, type IPriceLine } from "lightweight-charts";
-import { referenceTrend, cleanTrends, type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, displayedBreakouts, structuralHistory, allStructures, structureKey } from "./trendlineChartModel";
+import { type Bar, type Point, type Pair, type ChartReport, CHART_HISTORY_BARS, DEFAULT_CHART_BARS, chartVisibleRange, validLine, project, lineSamples, measurement, snapPrice, trendLayers, allStructures, structureKey } from "./trendlineChartModel";
 
 type Mode = "cursor"|"measure"|"trend"|"horizontal"|"vertical";
 type Drawing = {mode:"trend"|"horizontal"|"vertical";a:Point;b:Point};
@@ -61,14 +61,15 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             const lo=samples.map(p=>point({...p,price:p.price-w})).filter((p):p is XY=>p!==null);
             if(hi.length>1&&lo.length>1){
               ctx.beginPath();[...hi,...lo.slice().reverse()].forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();
-              ctx.fillStyle=col+"22";ctx.fill();
+              ctx.fillStyle=col+"22";ctx.fill();path(hi,col,[2,3],.8);path(lo,col,[2,3],.8);
             }
           }
           path(center,col,dash);
         };
         ctx.save();
-        if(state.showZones&&!state.showStructure&&!state.showBroken){
-          for(const z of cleanTrends(r)){
+        const layers=trendLayers(r,state);
+        if(state.showZones){
+          for(const z of layers.zones){
             if(!z||!validLine(z.line))continue;
             const col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
             for(const other of (z.alternatives??[]).slice(0,1)){
@@ -92,7 +93,7 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
           }
         }
         if(state.showZones&&state.showStructure){
-          for(const e of structuralHistory(r,state.structureId).slice(0,1)){
+          for(const e of layers.structures){
             const z=e.zone,col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
             ctx.save();
             ctx.globalAlpha*=.7;
@@ -112,24 +113,17 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
             ctx.restore();
           }
         }
-        const ref=referenceTrend(r);
-        if(state.showZones&&!state.showBroken&&!state.showStructure&&ref)
-          line(ref.line,0,"#f7bb60",[4,4],ref.end);
-        const selected=ref?.line;
-        if(state.showZones&&state.showBroken&&validLine(selected))line(selected,0,"#f7bb60",[4,4]);
+        const selected=layers.selected;
+        if(validLine(selected))line(selected,0,"#f7bb60",[4,4]);
         const probe=r.breakout_probe;
         if(probe&&validLine(probe.zone.line)){
           const b=bars.find(c=>c[0]===probe.first_close);
           if(b){const p=point({time:b[0],price:b[4]});if(p){dot(p,"#f7bb60");label(p,"1/2 close","#f7bb60");}}
         }
-        if(state.showZones&&state.showBroken){
-          const history=displayedBreakouts(r);
-          if(r.setup?.broken&&r.setup.zone&&!history.some(e=>e.time===r.setup!.broken)){
-            history.push({time:r.setup.broken,first_close:r.setup.broken,side:r.setup.side??"LONG",zone:r.setup.zone});
-          }
-          for(const e of history.sort((a,b)=>b.time-a.time).slice(0,1)){
+        if(state.showBroken){
+          for(const e of layers.history){
             if(!validLine(e.zone.line))continue;
-            if(!validLine(selected))line(e.zone.line,e.zone.half_width,"#f59e0b",[5,4]);
+            line(e.zone.line,e.zone.half_width,"#f59e0b",[5,4]);
             const first=bars.find(c=>c[0]===e.first_close);
             if(first&&e.first_close!==e.time){const p=point({time:first[0],price:first[4]});if(p)dot(p,"#f59e0b");}
             const b=bars.find(c=>c[0]===e.time);
@@ -190,7 +184,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
   const [drawings,setDrawings]=useState<Drawing[]>(()=>loadDrawings(symbol));
   const [start,setStart]=useState<Point|null>(null),[end,setEnd]=useState<Point|null>(null),[hover,setHover]=useState<Point|null>(null);
   const [structureId,setStructureId]=useState("");
-  const [showStructure,setShowStructure]=useState(false);
+  const [showStructure,setShowStructure]=useState(true);
   const [showBroken,setShowBroken]=useState(false),[showZones,setShowZones]=useState(true),[ohlc,setOhlc]=useState<Bar|null>(null),[error,setError]=useState("");
   const inputRef=useRef({mode,snap,start,end});
   const overlayState=useRef<OverlayState>({report,drawings,start,finish:end??hover,mode,structureId,showStructure,showBroken,showZones});
@@ -336,7 +330,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
     </div>
     <div className="tl-pro-bottom">
       <div>{[24,72,DEFAULT_CHART_BARS,168,336,720,CHART_HISTORY_BARS].map((n,i)=><button type="button" key={n} disabled={!bars.length} onClick={()=>selectRange(n)}>{["1D","3D","5D","7D","14D","30D","90D"][i]}</button>)}<button type="button" onClick={()=>selectRange("all")}>All</button></div>
-      <label title="شکست ساختاری با حداقل سه برخورد مستقل، حتی بدون ورود"><input type="checkbox" checked={showStructure} disabled={!showZones} onChange={e=>{setShowStructure(e.target.checked);setShowBroken(false);}}/> ساختار شکسته · ۱۴ روز</label>
+      <label title="شکست ساختاری با حداقل سه برخورد مستقل، حتی بدون ورود"><input type="checkbox" checked={showStructure} disabled={!showZones} onChange={e=>setShowStructure(e.target.checked)}/> ساختار شکسته · ۱۴ روز</label>
       {showStructure&&showZones&&<select aria-label="انتخاب ساختار شکسته" style={{maxWidth:"100%",background:"#131722",color:"#cbd5e1"}} value={structureId}
         onChange={e=>{setStructureId(e.target.value);if(e.target.value)selectRange(336);}}>
         <option value="">انتخاب خودکار</option>
@@ -344,7 +338,7 @@ export function TrendlineProChart({symbol,report}:{symbol:string;report:ChartRep
           {e.zone.kind==="HIGH"?"مقاومت":"حمایت"} · {date(e.time)} · {fmt(e.zone.line[0][1])} / {fmt(e.zone.line[1][1])} · {e.zone.clusters.length} برخورد {e.historical?"· بازسازی":""}
         </option>)}
       </select>}
-      <label><input type="checkbox" checked={showBroken} onChange={e=>{setShowBroken(e.target.checked);setShowStructure(false);}}/> خط معامله یا آخرین شکست</label>
+      <label><input type="checkbox" checked={showBroken} onChange={e=>setShowBroken(e.target.checked)}/> شکست‌های ثبت‌شده</label>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>
     </div>
     {mode!=="cursor"&&<p className="tl-measure-hint" data-selection={end?"complete":start?"started":"idle"}>{mode==="horizontal"||mode==="vertical"?"یک نقطه روی چارت انتخاب کنید.":start&&!end?"نقطه دوم را انتخاب کنید.":"نقطه اول را انتخاب کنید."}</p>}

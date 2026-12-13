@@ -77,50 +77,33 @@ export function structuralHistory(report:ChartReport,key=""):Breakout[]{
   return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }
 
-export function referenceTrend(r:ChartReport){
-  const trade=r.position??r.setup;
-  const line=validLine(trade?.line)?trade.line:trade?.zone?.line;
-  if(!validLine(line))return;
-  return {line,end:r.position?.opened??r.setup?.broken??Infinity};
-}
-
-// Rank independent reactions, never the number of candles inside a contact.
-export function cleanTrends(r:ChartReport):Zone[]{
-  const bars=r.candles??[], now=bars[bars.length-1]?.[0];
-  if(now==null)return [];
-  const quality=(z:Zone)=>z.score+Math.min(6,z.span/24)+Math.min(5,z.clusters.length);
-  const ref=referenceTrend(r);
-  const candidates=[r.zones?.HIGH,r.zones?.LOW]
-    .flatMap(z=>z?[z,...(z.alternatives??[])]:[])
-    .filter(z=>validLine(z.line)&&z.line[1][0]<=now&&z.atr>0&&z.confirmed&&
-      z.score>=70&&z.span>=45&&z.clusters.length>=2&&
-      z.clusters.filter(c=>c.reaction_atr>=1.5).length>=2)
-    .filter(z=>{
-      if(!ref)return true;
-      const slope=(l:Pair[])=>l[1][1]-l[0][1];
-      const gap=(t:number)=>project(z.line,t)-project(ref.line,t);
-      const start=Math.max(z.line[0][0],ref.line[0][0]);
-      return slope(z.line)*slope(ref.line)>0&&gap(start)*gap(now)>0&&Math.abs(gap(now))>=z.atr;
-    })
-    .sort((a,b)=>quality(b)-quality(a));
-  // The detector already requires two strong independent reactions.
-  // Relax display-only restrictions only if no preferred structure survives.
-  const preferred=candidates.filter(z=>z.score>=80&&z.span>=48&&z.clusters.length>=3);
-  if(ref||!preferred.length){
-    const best=preferred[0]??candidates[0];
-    return best?[{...best,role:"PRIMARY",alternatives:[]}]:[];
+// One shared drawing budget across PR 206's layers. No eligibility thresholds.
+export function trendLayers(r:ChartReport,opts={showZones:true,showStructure:false,showBroken:false,structureId:""}){
+  const zones=opts.showZones?[r.zones?.HIGH,r.zones?.LOW]
+    .filter((z):z is Zone=>!!z&&validLine(z.line)).sort((a,b)=>b.score-a.score):[];
+  const structures=opts.showZones&&opts.showStructure?structuralHistory(r,opts.structureId):[];
+  const history=opts.showBroken?displayedBreakouts(r):[];
+  if(opts.showBroken&&r.setup?.broken&&r.setup.zone&&!history.some(e=>e.time===r.setup!.broken)){
+    history.push({time:r.setup.broken,first_close:r.setup.broken,side:r.setup.side??"LONG",zone:r.setup.zone});
   }
-  const main=preferred[0];
-  if(!main)return [];
-  const second=preferred.slice(1).find(z=>{
-    if(z.kind!==main.kind||z.score<85||quality(main)-quality(z)>6)return false;
-    const gap=(t:number)=>project(z.line,t)-project(main.line,t);
-    const start=Math.max(main.line[0][0],z.line[0][0]);
-    const tolerance=Math.max(main.atr,z.atr,main.half_width+z.half_width);
-    // Reject crossings, converging copies and fits built from the same contacts.
-    return gap(start)*gap(now)>0&&Math.abs(gap(now))>=tolerance&&
-      z.clusters.filter(c=>c.reaction_atr>=1.5&&!main.clusters.some(m=>
-        c.first<=m.last+4*3600000&&c.last>=m.first-4*3600000)).length>=2;
-  });
-  return [{...main,role:"PRIMARY",alternatives:second?[{...second,role:"SECONDARY",alternatives:[]}]:[]}];
+  const trade=r.position??r.setup;
+  const anchor=validLine(trade?.line)?trade.line:trade?.zone?.line;
+  const used=new Set<string>();
+  let direction=0;
+  function take(l?:Pair[]){
+    if(!validLine(l)||used.size>=2)return false;
+    const sign=Math.sign(l[1][1]-l[0][1]),key=l.flat().join(":");
+    if(!sign||used.has(key)||(direction&&direction!==sign))return false;
+    direction=sign;
+    used.add(key);
+    return true;
+  }
+  const manual=structures.find(e=>structureKey(e)===opts.structureId);
+  const broken=manual&&take(manual.zone.line)?[manual]:[];
+  const selected=take(anchor)?anchor:undefined;
+  const events=history.sort((a,b)=>b.time-a.time).filter(e=>take(e.zone.line));
+  const active=zones.filter(z=>take(z.line));
+  if(!manual)broken.push(...structures.filter(e=>take(e.zone.line)));
+  return {selected,history:events,structures:broken,zones:active.map(z=>({...z,
+    alternatives:(z.alternatives??[]).slice(0,1).filter(a=>take(a.line))}))};
 }
