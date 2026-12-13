@@ -76,3 +76,29 @@ export function structuralHistory(report:ChartReport,key=""):Breakout[]{
   eligible.sort((a,b)=>structureRank(b,last)-structureRank(a,last)||b.time-a.time||b.zone.score-a.zone.score);
   return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }
+
+// Rank independent reactions, never the number of candles inside a contact.
+export function cleanTrends(r:ChartReport):Zone[]{
+  const bars=r.candles??[], now=bars[bars.length-1]?.[0];
+  if(now==null)return [];
+  const quality=(z:Zone)=>z.score+Math.min(6,z.span/24)+Math.min(5,z.clusters.length);
+  const candidates=[r.zones?.HIGH,r.zones?.LOW]
+    .flatMap(z=>z?[z,...(z.alternatives??[])]:[])
+    .filter(z=>validLine(z.line)&&z.line[1][0]<=now&&z.atr>0&&z.confirmed&&
+      z.score>=80&&z.span>=48&&z.clusters.length>=3&&
+      z.clusters.filter(c=>c.reaction_atr>=1.5).length>=2)
+    .sort((a,b)=>quality(b)-quality(a));
+  const main=candidates[0];
+  if(!main)return [];
+  const second=candidates.slice(1).find(z=>{
+    if(z.kind!==main.kind||z.score<85||quality(main)-quality(z)>6)return false;
+    const gap=(t:number)=>project(z.line,t)-project(main.line,t);
+    const start=Math.max(main.line[0][0],z.line[0][0]);
+    const tolerance=Math.max(main.atr,z.atr,main.half_width+z.half_width);
+    // Reject crossings, converging copies and fits built from the same contacts.
+    return gap(start)*gap(now)>0&&Math.abs(gap(now))>=tolerance&&
+      z.clusters.filter(c=>c.reaction_atr>=1.5&&!main.clusters.some(m=>
+        c.first<=m.last+4*3600000&&c.last>=m.first-4*3600000)).length>=2;
+  });
+  return [{...main,role:"PRIMARY",alternatives:second?[{...second,role:"SECONDARY",alternatives:[]}]:[]}];
+}
