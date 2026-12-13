@@ -77,20 +77,42 @@ export function structuralHistory(report:ChartReport,key=""):Breakout[]{
   return eligible.filter((e,i)=>eligible.findIndex(other=>other.side===e.side)===i);
 }
 
+export function referenceTrend(r:ChartReport){
+  const trade=r.position??r.setup;
+  const line=validLine(trade?.line)?trade.line:trade?.zone?.line;
+  if(!validLine(line))return;
+  return {line,end:r.position?.opened??r.setup?.broken??Infinity};
+}
+
 // Rank independent reactions, never the number of candles inside a contact.
 export function cleanTrends(r:ChartReport):Zone[]{
   const bars=r.candles??[], now=bars[bars.length-1]?.[0];
   if(now==null)return [];
   const quality=(z:Zone)=>z.score+Math.min(6,z.span/24)+Math.min(5,z.clusters.length);
+  const ref=referenceTrend(r);
   const candidates=[r.zones?.HIGH,r.zones?.LOW]
     .flatMap(z=>z?[z,...(z.alternatives??[])]:[])
     .filter(z=>validLine(z.line)&&z.line[1][0]<=now&&z.atr>0&&z.confirmed&&
-      z.score>=80&&z.span>=48&&z.clusters.length>=3&&
+      z.score>=70&&z.span>=45&&z.clusters.length>=2&&
       z.clusters.filter(c=>c.reaction_atr>=1.5).length>=2)
+    .filter(z=>{
+      if(!ref)return true;
+      const slope=(l:Pair[])=>l[1][1]-l[0][1];
+      const gap=(t:number)=>project(z.line,t)-project(ref.line,t);
+      const start=Math.max(z.line[0][0],ref.line[0][0]);
+      return slope(z.line)*slope(ref.line)>0&&gap(start)*gap(now)>0&&Math.abs(gap(now))>=z.atr;
+    })
     .sort((a,b)=>quality(b)-quality(a));
-  const main=candidates[0];
+  // The detector already requires two strong independent reactions.
+  // Relax display-only restrictions only if no preferred structure survives.
+  const preferred=candidates.filter(z=>z.score>=80&&z.span>=48&&z.clusters.length>=3);
+  if(ref||!preferred.length){
+    const best=preferred[0]??candidates[0];
+    return best?[{...best,role:"PRIMARY",alternatives:[]}]:[];
+  }
+  const main=preferred[0];
   if(!main)return [];
-  const second=candidates.slice(1).find(z=>{
+  const second=preferred.slice(1).find(z=>{
     if(z.kind!==main.kind||z.score<85||quality(main)-quality(z)>6)return false;
     const gap=(t:number)=>project(z.line,t)-project(main.line,t);
     const start=Math.max(main.line[0][0],z.line[0][0]);
