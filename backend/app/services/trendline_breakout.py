@@ -57,7 +57,7 @@ def observe_structure(state, bars):
 def refresh_zones(state, bars):
     observe_structure(state,bars)
     monitor = []
-    zones = best_zones(bars,state.get("zones"),monitor,compact=True) if COMPACT else best_zones(bars,state.get("zones"),monitor)
+    zones = best_zones(bars,state.get("zones"),monitor,compact=COMPACT) if COMPACT else best_zones(bars,state.get("zones"),monitor)
     for primary in zones.values():
         if primary and primary["confirmed"]:
             monitor.extend([primary,*primary.get("alternatives",[])])
@@ -87,7 +87,7 @@ def migrate_detector(state, history):
     if previous_version not in (7,9):
         state.pop("breakout_probe", None)
     state["compact"] = COMPACT
-    state["structural_breaks"] = structural_backfill(history,compact=True) if COMPACT else structural_backfill(history)
+    state["structural_breaks"] = structural_backfill(history,compact=COMPACT) if COMPACT else structural_backfill(history)
     state["observed_at"] = history[-1].time_ms if history else -1
     state.pop("structural_probes",None)
     state.pop("structural_watch",None)
@@ -158,7 +158,7 @@ def advance(state, history, bar, allow_entry=True, scan=True):
     if scan:
         previous = state.get("zones")
         if previous is None:
-            previous = best_zones(history, compact=True) if COMPACT else best_zones(history)
+            previous = best_zones(history, compact=COMPACT) if COMPACT else best_zones(history)
         if not state.get("setup") and not state["position"] and not setup and allow_entry:
             probe = state.pop("breakout_probe", None)
             if probe and history and history[-1].time_ms == probe["first_close"]:
