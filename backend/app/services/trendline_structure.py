@@ -7,6 +7,7 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
+V14_MAX_SPAN = 5 * 24 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
@@ -81,7 +82,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
-    if not (6 if compact=="validated" else MIN_ANGLE) <= angle <= MAX_ANGLE:
+    if not (6 if compact in ("validated", "v14") else MIN_ANGLE) <= angle <= MAX_ANGLE:
         return None
     width = 0.15*scale
     line = [[bars[a].time_ms, sign*edge[a]], [bars[b].time_ms, sign*edge[b]]]
@@ -94,7 +95,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     for i in range(a, len(bars)):
         level = edge[a]+slope*(bars[i].time_ms-origin)/HOUR
         outer = closes[i]-level > width
-        if compact=="validated" and closes[i]-level > scale:
+        if compact in ("validated", "v14") and closes[i]-level > scale:
             return None
         if outer and prev_outside:
             return None
@@ -159,7 +160,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     gap_score = spacing_score(span)/2
     if compact:
         max_age = 72
-        if compact=="validated":
+        if compact in ("validated", "v14"):
             # An isolated spike or a just-forming touch cannot renew a stale line.
             confirmed = [c["last"] for c,r in zip(clusters,reactions)
                          if r>=1.5 and c["raw"]>c["wicks"]]
@@ -288,7 +289,8 @@ def rank_distinct(candidates,now,price=None,previous=None):
 def valid_span(bars, a, b, compact):
     if not compact:
         return b-a >= MIN_SPAN
-    return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= 168*HOUR
+    limit = V14_MAX_SPAN if compact == "v14" else 168*HOUR
+    return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= limit
 
 
 def ranked_zones(bars, previous=None, monitor=None, compact=False):
@@ -361,7 +363,7 @@ def structural_backfill(bars,compact=False):
                 if scale<=0 or elapsed<=0:
                     continue
                 slope = (edge[b]-edge[a])/elapsed
-                if not (6 if compact=="validated" else MIN_ANGLE)<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
+                if not (6 if compact in ("validated", "v14") else MIN_ANGLE)<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
                     continue
                 previous = False
                 for i in range(b+1,min(len(bars),a+LOOKBACK-11)):

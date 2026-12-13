@@ -9,7 +9,7 @@ def replay(rows, case):
     w.COMPACT = "validated" if case=="validated" else case in ("both","pivot")
     if case in ("trigger","break","all"):
         w.ENTRY_ENGINE = 14
-        w.COMPACT = "validated"
+        w.COMPACT = "v14"
         w.V14_FILTERS = case
     q = [Candle(*r[1:5],r[0]) for r in rows]
     assert len(q)%4==0 and q[0].time_ms%w.HOUR==0

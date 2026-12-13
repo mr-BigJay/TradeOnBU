@@ -1,6 +1,6 @@
 """Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
-from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill
+from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MAX_SPAN
 from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
 import logging
@@ -18,7 +18,7 @@ from app.services.market_data import MarketDataService
 
 HOUR = 3_600_000
 ENTRY_ENGINE = int(os.getenv("TRENDLINE_ENTRY_ENGINE","8"))
-COMPACT = "validated" if ENTRY_ENGINE==14 else ENTRY_ENGINE == 12
+COMPACT = "v14" if ENTRY_ENGINE==14 else ENTRY_ENGINE == 12
 V14_FILTERS = "all"
 REPORT = Path(os.getenv("DATA_DIR", "data")) / "trendline-paper.json"
 
@@ -78,6 +78,13 @@ def migrate_detector(state, history):
     setup = state.get("setup") or {}
     zone = setup.get("zone") or {}
     anchors = zone.get("line") or []
+    if COMPACT == "v14":
+        for key in ("v14_pending", "v14_breaks", "breakout_probe"):
+            state.pop(key, None)
+        if not state.get("position") and setup and (
+            len(anchors) != 2 or anchors[1][0] - anchors[0][0] > V14_MAX_SPAN
+        ):
+            state["setup"] = None
     available = {bar.time_ms for bar in history[-LOOKBACK:]}
     valid = (zone.get("span", 0) >= MIN_SPAN and len(anchors) == 2
              and all(anchor[0] in available for anchor in anchors))
