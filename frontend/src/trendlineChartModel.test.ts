@@ -83,7 +83,7 @@ it("keeps PR206 candidates without score, reaction or contact gates",()=>{
   const z={line:[[0,100],[H,102]],score:71,clusters:[]} as unknown as Zone;
   expect(trendLayers({zones:{LOW:z}}).zones[0].line).toEqual(z.line);
 });
-it("shares two slots across trade, history and active overlays",()=>{
+it("shares two slots per direction across trade, history and active overlays",()=>{
   const z={line:[[0,100],[H,102]],score:79,clusters:[{},{},{}]} as Zone;
   const down:Zone={...z,line:[[0,110],[H,109]]};
   const e:Breakout={time:2*H,first_close:H,side:"LONG",zone:down};
@@ -93,9 +93,27 @@ it("shares two slots across trade, history and active overlays",()=>{
   const a=trendLayers(r,opts);
   expect(a.selected).toEqual(r.setup?.line);
   expect(a.zones).toEqual([{...z,alternatives:[]}]);
-  expect([...a.history,...a.structures]).toHaveLength(0);
+  expect([...a.history,...a.structures]).toEqual([e]);
   const b=trendLayers(r,{...opts,structureId:structureKey(e)});
   expect(b.structures).toEqual([e]);
-  expect(b.selected).toBeUndefined();
-  expect([...b.history,...b.zones]).toHaveLength(0);
+  expect(b.selected).toEqual(r.setup?.line);
+  expect(b.history).toHaveLength(0);
+  expect(b.zones).toEqual(a.zones);
+});
+it("keeps both supports alongside two falling lines and caps each independently",()=>{
+  const zone=(a:number,b:number)=>({line:[[0,a],[H,b]],score:85,clusters:[{},{},{}]} as Zone);
+  const low={...zone(100,102),alternatives:[zone(100,103)]};
+  const high={...zone(110,109),alternatives:[zone(110,108)]};
+  const r:ChartReport={candles:bars,zones:{LOW:low,HIGH:high}};
+  const lines=(report:ChartReport)=>{
+    const l=trendLayers(report);
+    return [l.selected,...l.zones.flatMap(z=>[z.line,...z.alternatives.map(a=>a.line)])].filter(Boolean);
+  };
+  expect(lines(r)).toHaveLength(4);
+  for(const anchor of [high.line,zone(120,119).line,low.line,zone(90,91).line]){
+    const all=lines({...r,setup:{line:anchor}});
+    expect(all).toHaveLength(4);
+    expect(all.filter(l=>l&&l[1][1]>l[0][1])).toHaveLength(2);
+    expect(new Set(all.map(l=>JSON.stringify(l))).size).toBe(4);
+  }
 });
