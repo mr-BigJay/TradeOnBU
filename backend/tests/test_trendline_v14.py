@@ -67,7 +67,7 @@ def test_v14_migration_drops_stale_setup(monkeypatch):
     from app.services import trendline_breakout as worker
     monkeypatch.setattr(worker, "COMPACT", "v14")
     for hours in (96, 97):
-        setup = dict(engine=14, swing={"price": 99}, zone=dict(line=[[0, 120], [hours*HOUR, 110]], span=hours))
+        setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-25, line=[[0, 120], [hours*HOUR, 110]], span=hours))
         state = dict(compact="validated", detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
@@ -100,3 +100,25 @@ def test_hourly_swing_stop_and_reward_floor(sign):
     assert plan()[1]=="missing_hourly_swing"
     setup["swing"] = dict(price=100-sign*2)
     assert plan()[1]=="invalidated_swing"
+
+
+@pytest.mark.parametrize("angle,expected", [(6,False),(10.23,False),(19.999,False),
+                                            (20,True),(50,True),(50.01,False)])
+def test_v14_angle_floor(angle,expected):
+    from app.services.trendline_structure import accepted_angle
+    assert accepted_angle(angle,"v14") is expected
+    assert accepted_angle(10.23,"validated")
+    assert accepted_angle(15,False)
+
+
+def test_v14_angle_upgrade(monkeypatch):
+    from app.services import trendline_breakout as worker
+    monkeypatch.setattr(worker, "COMPACT", "v14")
+    for angle in (-10.23, 10.23, -20, 20):
+        setup = dict(engine=14, swing={"price":99}, zone=dict(
+            angle=angle,line=[[0,120],[60*HOUR,110]],span=60))
+        state = dict(compact="v14", pivot_cap_ms=96*HOUR, detector_version=worker.DETECTOR_VERSION,
+                     setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
+        worker.migrate_detector(state, [bar(i,100) for i in range(80)])
+        assert bool(state["setup"]) == (abs(angle)>=20)
+        assert not state.get("v14_pending") and not state.get("v14_breaks")

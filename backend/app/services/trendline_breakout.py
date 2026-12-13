@@ -1,6 +1,6 @@
 """Multi-symbol hourly trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
-from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MAX_SPAN
+from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MAX_SPAN, V14_MIN_ANGLE, accepted_angle
 from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
 import logging
@@ -71,7 +71,8 @@ def refresh_zones(state, bars):
 
 def migrate_detector(state, history):
     if state.get("detector_version") == DETECTOR_VERSION and state.get("compact",False)==COMPACT and (
-        COMPACT != "v14" or state.get("pivot_cap_ms") == V14_MAX_SPAN
+        COMPACT != "v14" or (state.get("pivot_cap_ms") == V14_MAX_SPAN
+                             and state.get("min_angle") == V14_MIN_ANGLE)
     ):
         return
     previous_version = state.get("detector_version")
@@ -82,10 +83,12 @@ def migrate_detector(state, history):
     anchors = zone.get("line") or []
     if COMPACT == "v14":
         state["pivot_cap_ms"] = V14_MAX_SPAN
+        state["min_angle"] = V14_MIN_ANGLE
         for key in ("v14_pending", "v14_breaks", "breakout_probe"):
             state.pop(key, None)
         if not state.get("position") and setup and (
-            len(anchors) != 2 or anchors[1][0] - anchors[0][0] > V14_MAX_SPAN
+            not accepted_angle(abs(zone.get("angle", 0)), COMPACT)
+            or len(anchors) != 2 or anchors[1][0] - anchors[0][0] > V14_MAX_SPAN
             or any(b["first"]-a["last"] > V14_MAX_SPAN for a,b in
                    zip(zone.get("clusters", []), zone.get("clusters", [])[1:]))
             or (setup.get("engine") == 14 and "swing" not in setup)
