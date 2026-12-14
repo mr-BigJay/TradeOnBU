@@ -7,7 +7,8 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
-V14_MAX_SPAN = 3 * 24 * HOUR
+V14_MIN_SPAN = 12 * HOUR
+V14_MAX_SPAN = 60 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
@@ -91,6 +92,15 @@ def accepted_angle(angle, compact):
     return minimum <= angle <= MAX_ANGLE
 
 
+def independent_contact(gap, elapsed_ms, excursion, compact):
+    if excursion < 2:
+        return False
+    if compact == "v14":
+        hours = 2 if excursion >= 3 else 3 if excursion >= 2.5 else 4
+        return elapsed_ms >= hours * HOUR
+    return gap >= (4 if excursion >= 3 else 8 if excursion >= 2.5 else 12)
+
+
 def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None, compact=False):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
@@ -138,8 +148,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 last = clusters[-1]
                 # Fast returns need stronger separation. A wick alone cannot
                 # split a cluster just because the previous candle was volatile.
-                required = 4 if excursion>=3 else 8 if excursion>=2.5 else 12
-                if gap>=required and excursion>=2:
+                elapsed_ms = bars[i].time_ms - bars[i-gap].time_ms
+                if independent_contact(gap, elapsed_ms, excursion, compact):
                     limit = V14_MAX_SPAN if compact == "v14" else MAX_TOUCH_GAP
                     if bars[i].time_ms - bars[last["last"]].time_ms > limit:
                         return None
@@ -309,7 +319,9 @@ def rank_distinct(candidates,now,price=None,previous=None):
 def valid_span(bars, a, b, compact):
     if not compact:
         return b-a >= MIN_SPAN
-    limit = V14_MAX_SPAN if compact == "v14" else 168*HOUR
+    if compact == "v14":
+        return V14_MIN_SPAN <= bars[b].time_ms-bars[a].time_ms <= V14_MAX_SPAN
+    limit = 168*HOUR
     return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= limit
 
 
