@@ -1,0 +1,180 @@
+import pytest
+from app.domain.candles import Candle
+from app.services import trendline_v14 as v, trendline_v11 as entry
+from app.services.trendline_structure import HOUR
+
+
+def bar(i, close):
+    return Candle(100, max(100,close), min(100,close), close, i*HOUR)
+
+
+def zone(price=100):
+    return dict(line=[[0,price],[HOUR,price]],confirmed=True,half_width=.5,atr=2)
+
+
+@pytest.mark.parametrize("kind,side,sign",[("LOW","LONG",-1),("HIGH","SHORT",1)])
+def test_opposing_break_requires_two_closes_and_clears_on_reclaim(kind,side,sign):
+    state={"zones":{kind:zone()}}
+    v.observe(state,bar(0,100),bar(1,100+sign))
+    assert not v.blocked(state,side)
+    state["zones"]={}
+    v.observe(state,bar(1,100+sign),bar(2,100+sign))
+    assert v.blocked(state,side)
+    assert not v.blocked(state,"SHORT" if side=="LONG" else "LONG")
+    v.update_context(state,bar(3,100-sign))
+    assert not v.blocked(state,side)
+
+
+def test_primary_and_break_buffer():
+    p=dict(kind="HIGH",zone=zone())
+    assert not v.valid_break(p,bar(1,100.6),None)
+    assert not v.valid_break(p,bar(1,101),zone(102))
+    assert v.valid_break(p,bar(1,101),zone())
+
+
+def test_context_expires():
+    state={"v14_breaks":{"LOW":dict(time=0,zone=zone())}}
+    v.update_context(state,bar(48,99))
+    assert not v.blocked(state,"LONG")
+
+
+@pytest.mark.parametrize("sign",[1,-1])
+def test_trigger_strictly_beyond_wick(sign,monkeypatch):
+    def c(i,o,h,l,close):
+        vals=[100+sign*x for x in (o,h,l,close)]
+        return Candle(vals[0],max(vals),min(vals),vals[3],i*entry.STEP)
+    setup=dict(engine=14,start=14*entry.STEP,expires=20*entry.STEP,
+               side="LONG" if sign==1 else "SHORT",line=zone()["line"],
+               zone=zone(),hourly_atr=4)
+    rows=[c(i,0,1,-1,0) for i in range(14)]+[c(14,0,1,-1.2,.1)]
+    monkeypatch.setattr(entry,"structural_exit",lambda *a:("triggered",None))
+    for price in (.8,1,1.1):
+        trade,_=entry.decision(setup,rows+[c(15,0,1.2,-.5,price)])
+        assert bool(trade)==(price>1)
+
+
+def test_v14_pivot_limit_elapsed_hours():
+    from app.services.trendline_structure import valid_span
+    bars = [bar(i, 100) for i in range(169)]
+    for i, expected in ((23, False), (24, True), (72, True), (73, False), (96, False), (168, False)):
+        assert valid_span(bars, 0, i, "v14") == expected
+    assert valid_span(bars, 0, 168, "validated")
+    assert valid_span(bars, 0, 168, True)
+    assert not valid_span(bars[:24] + [bar(121, 100)], 0, 24, "v14")
+
+
+def test_v14_quarter_hour_limit():
+    from app.services.trendline_structure import valid_span
+    bars = [Candle(100, 100, 100, 100, i * HOUR // 4) for i in range(290)]
+    assert valid_span(bars, 0, 288, "v14")
+    assert not valid_span(bars, 0, 289, "v14")
+
+
+def test_v14_migration_drops_stale_setup(monkeypatch):
+    from app.services import trendline_breakout as worker
+    monkeypatch.setattr(worker, "COMPACT", "v14")
+    for hours in (72, 73, 96):
+        setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-35, line=[[0, 120], [hours*HOUR, 110]], span=hours))
+        state = dict(compact="v14", pivot_cap_ms=96*HOUR, min_angle=30, max_angle=65, detector_version=worker.DETECTOR_VERSION,
+                     setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
+        worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
+        assert state["pivot_cap_ms"] == 72*HOUR
+        assert bool(state["setup"]) == (hours == 72)
+        assert not state.get("v14_pending") and not state.get("v14_breaks")
+
+
+@pytest.mark.parametrize("sign", [1,-1])
+def test_hourly_swing_stop_and_reward_floor(sign):
+    side = "LONG" if sign == 1 else "SHORT"
+    def candle(i, edge):
+        a,b = 100-sign*edge,100+sign
+        return Candle(100,max(a,b),min(a,b),100,i*HOUR)
+    rows = [candle(i,edge) for i,edge in enumerate([1,2,5,2,1])]
+    assert v.breakout_swing(rows[:-1],side) is None
+    swing = v.breakout_swing(rows,side)
+    assert swing == dict(price=100-sign*5,time=2*HOUR)
+    history = [candle(i+5,x) for i,x in enumerate([1,2,3,2,1])]
+    lows = [sign*100-x for x in [1,2,3,2,1]]
+    setup = dict(engine=14,side=side,start=5*HOUR,swing=swing,line=[],
+                 zone={"half_width":.1},hourly_atr=4,barriers=[sign*100+5.7])
+    def plan():
+        return entry.structural_exit(setup,history,lows,sign,sign*100,1,sign*100)
+    trade,_ = plan()
+    assert trade["stop"] == pytest.approx(100-sign*5.6)
+    assert trade["target"] == pytest.approx(100+sign*5.6)
+    setup["barriers"] = [sign*100+5.6]
+    assert plan()[0] is None
+    setup["swing"] = None
+    assert plan()[1]=="missing_hourly_swing"
+    setup["swing"] = dict(price=100-sign*2)
+    assert plan()[1]=="invalidated_swing"
+
+
+@pytest.mark.parametrize("angle,expected", [(6,False),(10.23,False),(19.999,False),
+                                            (20,False),(29.999,False),(30,True),(50,True),(64.55,True),(65,True),(65.01,False)])
+def test_v14_angle_range(angle,expected):
+    from app.services.trendline_structure import accepted_angle
+    assert accepted_angle(angle,"v14") is expected
+    assert accepted_angle(10.23,"validated")
+    assert accepted_angle(15,False)
+    assert not accepted_angle(51, "validated")
+
+
+def test_v14_angle_upgrade(monkeypatch):
+    from app.services import trendline_breakout as worker
+    monkeypatch.setattr(worker, "COMPACT", "v14")
+    for angle in (-10.23, 10.23, -20, 20, -30, 30, 65, -65, 66):
+        setup = dict(engine=14, swing={"price":99}, zone=dict(
+            angle=angle,line=[[0,120],[60*HOUR,110]],span=60))
+        state = dict(compact="v14", pivot_cap_ms=72*HOUR, detector_version=worker.DETECTOR_VERSION,
+                     setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
+        worker.migrate_detector(state, [bar(i,100) for i in range(80)])
+        assert bool(state["setup"]) == (30 <= abs(angle) <= 65)
+        assert not state.get("v14_pending") and not state.get("v14_breaks")
+
+
+def test_complete_hours_ignore_partial_edges():
+    rows = [Candle(10+i, 12+i, 9+i, 11+i, i*HOUR//4) for i in range(1,11)]
+    assert v.complete_hours(rows) == [Candle(14,19,13,18,HOUR)]
+    assert not v.complete_hours(rows[:4]+rows[5:])
+
+
+def test_v14_paper_fresh_start_and_restart(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    script = """
+import asyncio, json
+from app.services import trendline_breakout as w
+from app.domain.candles import Candle
+assert len(set(w.entry14.SYMBOLS)) == 60
+assert (w.MARGIN,w.LEVERAGE,w.NOTIONAL)==(50,5,250)
+assert w.BOOK.name == "paper-v14-72h.json"
+w.BOOK.parent.mkdir(parents=True)
+legacy = w.BOOK.with_name("paper-v1.json")
+legacy.write_text('{"balance":123}')
+w.entry14.SYMBOLS = ["BTCUSDT"]
+step = 900000
+w.time = lambda: (1300*step+5000)/1000
+class Feed:
+    async def _fetch_klines_window(self,symbol,interval,n,end_time_ms):
+        assert interval=="15m"
+        end = end_time_ms//step
+        return [Candle(100,101,99,100,i*step) for i in range(end-n,end)]
+w.MarketDataService = Feed
+asyncio.run(w.tick())
+b=json.loads(w.BOOK.read_text())
+assert not b["errors"] and b["balance"]==1000
+s=b["states"]["BTCUSDT"]
+assert s["cursor"]==1299*step and not s["position"] and not s["closed"] and not s.get("setup")
+b["balance"]=999
+w.save(w.BOOK,b)
+w._HISTORY_CACHE.clear()
+asyncio.run(w.tick())
+assert json.loads(w.BOOK.read_text())["balance"]==999
+assert json.loads(legacy.read_text())["balance"]==123
+"""
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   cwd=Path(__file__).resolve().parents[1],
+                   env=dict(os.environ, DATA_DIR=str(tmp_path), TRENDLINE_ENTRY_ENGINE="14"))

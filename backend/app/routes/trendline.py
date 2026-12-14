@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.domain.candle_quality import price_shape
 from app.services.market_data import MarketDataService
 from app.routes.auth import require_dashboard_access
-from app.services.trendline_breakout import BOOK, account, NOTIONAL, COST
+from app.services.trendline_breakout import BOOK, account, NOTIONAL, COST, MARGIN, LEVERAGE
 
 router = APIRouter(dependencies=[Depends(require_dashboard_access)])
 
@@ -40,7 +40,7 @@ def snapshot(symbol: str = "BTCUSDT"):
     groups=book["groups"]
     symbols=groups["crypto"]+groups["stocks"]
     retired=[s for s in book["states"] if s not in symbols]
-    data=dict(symbols=symbols,retired=retired,groups=groups,account=account(book),
+    data=dict(margin=MARGIN,leverage=LEVERAGE,interval=book.get("interval","1h"),entry_engine=book.get("entry_engine",8),symbols=symbols,retired=retired,groups=groups,account=account(book),
               error=book["errors"].get(symbol),checked=book["checked"])
     data["markets"] = [
         market_row(s, book["states"].get(s, {}), group, book["errors"].get(s))
@@ -64,13 +64,14 @@ async def chart_history(symbol: str, before: int):
         return dict(candles=[], has_more=False)
     recent = state["candles"]
     latest = recent[-1][0]
-    cutoff = latest - (CHART_HISTORY_BARS-1)*CHART_HOUR
+    interval = book.get("interval","1h")
+    cutoff = latest - (CHART_HISTORY_BARS-1)*(CHART_HOUR//4 if interval=="15m" else CHART_HOUR)
     if before <= cutoff or before > latest:
         return dict(candles=[], has_more=False)
     try:
         # One bounded exchange request per page, only when a chart is opened.
         page = await MarketDataService()._fetch_klines_window(
-            symbol, "1h", CHART_PAGE_SIZE, end_time_ms=before)
+            symbol, interval, CHART_PAGE_SIZE, end_time_ms=before)
     except Exception as exc:
         raise HTTPException(503, "Older chart candles temporarily unavailable") from exc
     rows = {b.time_ms: [b.time_ms,b.open,b.high,b.low,b.close]
@@ -92,7 +93,7 @@ def estimated_net(position, price):
         return None
     ratio = price / entry
     direction = -1 if position.get("side") == "SHORT" else 1
-    return NOTIONAL * (direction * (ratio - 1) - COST * (1 + ratio))
+    return position.get("realized",0) + NOTIONAL * (position.get("remaining",1)*(direction*(ratio-1)-COST*ratio)-COST)
 
 
 @router.get("/api/gui/trendline/trades")

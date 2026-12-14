@@ -22,6 +22,7 @@ services:
     env_file:
       - .env
     environment:
+      TRENDLINE_ENTRY_ENGINE: ${TRENDLINE_ENTRY_ENGINE:-14}
       DATABASE_URL: sqlite+aiosqlite:////app/data/tradeonbu.db
       MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
@@ -56,6 +57,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.services.trendline_breakout"]
     environment:
+      TRENDLINE_ENTRY_ENGINE: ${TRENDLINE_ENTRY_ENGINE:-14}
       MARKET_HUB: ${MARKET_HUB:-0}
       DATA_DIR: /app/data
     volumes:

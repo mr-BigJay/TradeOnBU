@@ -7,6 +7,7 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
+V14_MAX_SPAN = 3 * 24 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
@@ -20,6 +21,8 @@ DETECTOR_VERSION = 10.1
 MAX_TOUCH_GAP = 7 * 24 * HOUR
 MIN_SCORE = 70
 MIN_ANGLE = 15
+V14_MIN_ANGLE = 30
+V14_MAX_ANGLE = 65
 MAX_ANGLE = 50
 MAX_TOUCH_AGE = 240
 
@@ -81,7 +84,14 @@ def within_touch_limit(line, clusters):
                for left, right in zip(clusters, clusters[1:]))
 
 
-def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None):
+def accepted_angle(angle, compact):
+    if compact == "v14":
+        return V14_MIN_ANGLE <= angle <= V14_MAX_ANGLE
+    minimum = 6 if compact == "validated" else MIN_ANGLE
+    return minimum <= angle <= MAX_ANGLE
+
+
+def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None, compact=False):
     sign = 1 if kind == "HIGH" else -1
     elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
     scale = (atr_prefix[b+1]-atr_prefix[a])/(b-a+1)
@@ -89,7 +99,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         return None
     slope = (edge[b]-edge[a])/elapsed
     angle = degrees(atan(-10*slope/scale))
-    if not MIN_ANGLE <= angle <= MAX_ANGLE:
+    if not accepted_angle(angle, compact):
         return None
     width = 0.15*scale
     line = [[bars[a].time_ms, sign*edge[a]], [bars[b].time_ms, sign*edge[b]]]
@@ -102,6 +112,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     for i in range(a, len(bars)):
         level = edge[a]+slope*(bars[i].time_ms-origin)/HOUR
         outer = closes[i]-level > width
+        if compact in ("validated", "v14") and closes[i]-level > scale:
+            return None
         if outer and prev_outside:
             return None
         prev_outside = outer
@@ -128,7 +140,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 # split a cluster just because the previous candle was volatile.
                 required = 4 if excursion>=3 else 8 if excursion>=2.5 else 12
                 if gap>=required and excursion>=2:
-                    if bars[i].time_ms - bars[last["last"]].time_ms > MAX_TOUCH_GAP:
+                    limit = V14_MAX_SPAN if compact == "v14" else MAX_TOUCH_GAP
+                    if bars[i].time_ms - bars[last["last"]].time_ms > limit:
                         return None
                     clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
                 elif wick:
@@ -165,6 +178,22 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
     origin_radius = scales.get(a, 4)
     second_radius = scales.get(b, 4)
     gap_score = spacing_score(span)/2
+    if compact:
+        max_age = 72
+        if compact in ("validated", "v14"):
+            # An isolated spike or a just-forming touch cannot renew a stale line.
+            confirmed = [c["last"] for c,r in zip(clusters,reactions)
+                         if r>=1.5 and c["raw"]>c["wicks"]]
+            if angle<MIN_ANGLE and len(confirmed)<3:
+                return None
+            if len(confirmed)>=3:
+                max_age = 120
+            last = max([b,*confirmed])
+            if bars[-1].time_ms-bars[last].time_ms > min(max_age,2*elapsed)*HOUR:
+                return None
+        if bars[-1].time_ms-bars[contacts[-1]].time_ms > max_age*HOUR:
+            return None
+        gap_score = 10 - max(0,48-elapsed)/6 - max(0,elapsed-120)/6
     angle_score = 10*max(.5,1-max(0,25-angle,angle-35)/20)
     # Structural importance: causal multiscale extrema, not simply age.
     origin_score = 10 + 7*(origin_radius-4)/8 + 3*(second_radius-4)/8
@@ -277,11 +306,18 @@ def rank_distinct(candidates,now,price=None,previous=None):
     return selected
 
 
-def ranked_zones(bars, previous=None, monitor=None):
+def valid_span(bars, a, b, compact):
+    if not compact:
+        return b-a >= MIN_SPAN
+    limit = V14_MAX_SPAN if compact == "v14" else 168*HOUR
+    return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= limit
+
+
+def ranked_zones(bars, previous=None, monitor=None, compact=False):
     """Rank distinct structures using only the supplied closed candle prefix."""
     bars=bars[-LOOKBACK:]
     result={"HIGH":[],"LOW":[]}
-    if len(bars)<MIN_SPAN+15:
+    if len(bars)<(24 if compact else MIN_SPAN)+15:
         return result
     atr=atr_series(bars)
     atr_prefix=[0.0]
@@ -297,9 +333,9 @@ def ranked_zones(bars, previous=None, monitor=None):
         candidates=[]
         for j,b in enumerate(points):
             for a in points[:j]:
-                if b-a<MIN_SPAN or edge[b]>=edge[a]:
+                if not valid_span(bars,a,b,compact) or edge[b]>=edge[a]:
                     continue
-                zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales)
+                zone=_evaluate(bars,atr,kind,a,b,edge,opposite,closes,atr_prefix,scales,compact)
                 if zone:
                     candidates.append(zone)
         result[kind]=rank_distinct(candidates,bars[-1].time_ms,bars[-1].close,
@@ -314,16 +350,16 @@ def ranked_zones(bars, previous=None, monitor=None):
     return result
 
 
-def best_zones(bars,previous=None,monitor=None):
+def best_zones(bars,previous=None,monitor=None,compact=False):
     """Bundle each primary with its independently monitored secondary."""
-    ranked=ranked_zones(bars,previous,monitor)
+    ranked=ranked_zones(bars,previous,monitor,compact)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
 
 
-def structural_backfill(bars):
+def structural_backfill(bars,compact=False):
     """Chart-only reconstruction. Validate each candidate strictly before its first close."""
-    if len(bars)<MIN_SPAN+17:
+    if len(bars)<(24 if compact else MIN_SPAN)+17:
         return []
     cutoff = bars[-1].time_ms-STRUCTURAL_WINDOW
     atr = atr_series(bars)
@@ -340,14 +376,14 @@ def structural_backfill(bars):
         points = sorted(set.union(*radii.values()))
         for j,b in enumerate(points):
             for a in points[:j]:
-                if b-a<MIN_SPAN or edge[b]>=edge[a]:
+                if not valid_span(bars,a,b,compact) or edge[b]>=edge[a]:
                     continue
                 scale = (prefix[b+1]-prefix[a])/(b-a+1)
                 elapsed = (bars[b].time_ms-bars[a].time_ms)/HOUR
                 if scale<=0 or elapsed<=0 or bars[b].time_ms - bars[a].time_ms > MAX_TOUCH_GAP:
                     continue
                 slope = (edge[b]-edge[a])/elapsed
-                if not MIN_ANGLE<=degrees(atan(-10*slope/scale))<=MAX_ANGLE:
+                if not accepted_angle(degrees(atan(-10*slope/scale)), compact):
                     continue
                 previous = False
                 for i in range(b+1,min(len(bars),a+LOOKBACK-11)):
@@ -356,13 +392,13 @@ def structural_backfill(bars):
                         previous = outer
                         continue
                     first = i-1
-                    if bars[i].time_ms<cutoff or first-a<MIN_SPAN+5:
+                    if bars[i].time_ms<cutoff or first-a<(24 if compact else MIN_SPAN)+5:
                         break
                     known = {k:max((r for r,pts in radii.items() if k in pts and k+r<first),default=0)
                              for k in (a,b)}
                     if not all(known.values()):
                         break
-                    z = _evaluate(bars[:first],atr,kind,a,b,edge,opposite,closes,prefix,known)
+                    z = _evaluate(bars[:first],atr,kind,a,b,edge,opposite,closes,prefix,known,compact)
                     if z and z["confirmed"] and len(z["clusters"])>=3 and not outside(z,bars[first-1],kind):
                         event = dict(zone=z,time=bars[i].time_ms,first_close=bars[first].time_ms,
                                      side="LONG" if sign==1 else "SHORT",historical=True)
