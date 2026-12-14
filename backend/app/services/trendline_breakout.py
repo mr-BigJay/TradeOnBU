@@ -1,6 +1,6 @@
 """Multi-symbol trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
-from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MAX_SPAN, V14_MIN_ANGLE, V14_MAX_ANGLE, accepted_angle
+from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MIN_SPAN, V14_MAX_SPAN, V14_MIN_ANGLE, V14_MAX_ANGLE, accepted_angle
 from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
 import logging
@@ -86,6 +86,11 @@ def migrate_detector(state, history):
     zone = setup.get("zone") or {}
     anchors = zone.get("line") or []
     if COMPACT == "v14":
+        # Legacy clusters lack the excursion history needed to revalidate their spacing.
+        if state.get("pivot_cap_ms") == 72*HOUR:
+            state["setup"] = None
+            state.pop("chart_breakouts", None)
+        state["pivot_min_ms"] = V14_MIN_SPAN
         state["pivot_cap_ms"] = V14_MAX_SPAN
         state["min_angle"] = V14_MIN_ANGLE
         state["max_angle"] = V14_MAX_ANGLE
@@ -93,7 +98,7 @@ def migrate_detector(state, history):
             state.pop(key, None)
         if not state.get("position") and setup and (
             not accepted_angle(abs(zone.get("angle", 0)), COMPACT)
-            or len(anchors) != 2 or anchors[1][0] - anchors[0][0] > V14_MAX_SPAN
+            or len(anchors) != 2 or not V14_MIN_SPAN <= anchors[1][0] - anchors[0][0] <= V14_MAX_SPAN
             or any(b["first"]-a["last"] > V14_MAX_SPAN for a,b in
                    zip(zone.get("clusters", []), zone.get("clusters", [])[1:]))
             or (setup.get("engine") == 14 and "swing" not in setup)
@@ -448,12 +453,34 @@ async def execution_feed(service,symbol,start,now,crypto):
     return ordered
 
 
+def backup_v14_before_migration(path, book):
+    if book.get("pivot_cap_ms") == V14_MAX_SPAN or not path.exists():
+        return
+    # save() atomically replaces the live file. Keep an independent byte copy.
+    backup = path.with_name("paper-v14-before-60h.json")
+    if backup.exists():
+        json.loads(backup.read_bytes())
+        return
+    tmp = backup.with_suffix(".tmp")
+    raw = path.read_bytes()
+    if json.loads(raw) != book:
+        raise RuntimeError("Paper journal changed during backup")
+    with tmp.open("wb") as target:
+        target.write(raw)
+        target.flush()
+        os.fsync(target.fileno())
+    if tmp.read_bytes() != raw:
+        raise IOError("Paper journal backup verification failed")
+    tmp.replace(backup)
+
+
 async def tick():
     service = MarketDataService()
     book = json.loads(BOOK.read_text()) if BOOK.exists() else dict(balance=1000., states={}, updated=0)
     allow_entries = True
     if V14_LIVE:
-        book.update(groups=dict(crypto=entry14.SYMBOLS, stocks=[]), updated=int(time()),
+        backup_v14_before_migration(BOOK, book)
+        book.update(pivot_cap_ms=V14_MAX_SPAN, groups=dict(crypto=entry14.SYMBOLS, stocks=[]), updated=int(time()),
                     interval=INTERVAL, margin=MARGIN, leverage=LEVERAGE, initial_balance=1000.)
     elif os.getenv("MARKET_HUB") == "1":
         try:

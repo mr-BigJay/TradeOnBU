@@ -56,7 +56,7 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
 def test_v14_pivot_limit_elapsed_hours():
     from app.services.trendline_structure import valid_span
     bars = [bar(i, 100) for i in range(169)]
-    for i, expected in ((23, False), (24, True), (72, True), (73, False), (96, False), (168, False)):
+    for i, expected in ((11, False), (12, True), (60, True), (61, False), (96, False), (168, False)):
         assert valid_span(bars, 0, i, "v14") == expected
     assert valid_span(bars, 0, 168, "validated")
     assert valid_span(bars, 0, 168, True)
@@ -66,20 +66,22 @@ def test_v14_pivot_limit_elapsed_hours():
 def test_v14_quarter_hour_limit():
     from app.services.trendline_structure import valid_span
     bars = [Candle(100, 100, 100, 100, i * HOUR // 4) for i in range(290)]
-    assert valid_span(bars, 0, 288, "v14")
-    assert not valid_span(bars, 0, 289, "v14")
+    assert not valid_span(bars, 0, 47, "v14")
+    assert valid_span(bars, 0, 48, "v14")
+    assert valid_span(bars, 0, 240, "v14")
+    assert not valid_span(bars, 0, 241, "v14")
 
 
 def test_v14_migration_drops_stale_setup(monkeypatch):
     from app.services import trendline_breakout as worker
     monkeypatch.setattr(worker, "COMPACT", "v14")
-    for hours in (72, 73, 96):
+    for hours in (11, 12, 60, 61, 72):
         setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-35, line=[[0, 120], [hours*HOUR, 110]], span=hours))
         state = dict(compact="v14", pivot_cap_ms=96*HOUR, min_angle=30, max_angle=65, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
-        assert state["pivot_cap_ms"] == 72*HOUR
-        assert bool(state["setup"]) == (hours == 72)
+        assert state["pivot_cap_ms"] == 60*HOUR
+        assert bool(state["setup"]) == (12 <= hours <= 60)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
 
 
@@ -126,7 +128,7 @@ def test_v14_angle_upgrade(monkeypatch):
     for angle in (-10.23, 10.23, -20, 20, -30, 30, 65, -65, 66):
         setup = dict(engine=14, swing={"price":99}, zone=dict(
             angle=angle,line=[[0,120],[60*HOUR,110]],span=60))
-        state = dict(compact="v14", pivot_cap_ms=72*HOUR, detector_version=worker.DETECTOR_VERSION,
+        state = dict(compact="v14", pivot_cap_ms=60*HOUR, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i,100) for i in range(80)])
         assert bool(state["setup"]) == (30 <= abs(angle) <= 65)
@@ -178,3 +180,32 @@ assert json.loads(legacy.read_text())["balance"]==123
     subprocess.run([sys.executable, "-c", script], check=True,
                    cwd=Path(__file__).resolve().parents[1],
                    env=dict(os.environ, DATA_DIR=str(tmp_path), TRENDLINE_ENTRY_ENGINE="14"))
+
+@pytest.mark.parametrize("atr,bars", [(2,16),(2.49,16),(2.5,12),(2.99,12),(3,8),(5,8)])
+def test_v14_independent_touches(atr, bars):
+    from app.services.trendline_structure import independent_contact
+    assert independent_contact(bars, bars*HOUR//4, atr, "v14")
+    assert not independent_contact(bars-1, (bars-1)*HOUR//4, atr, "v14")
+    assert not independent_contact(20, 5*HOUR, 1.99, "v14")
+    assert independent_contact(4, HOUR, 3, False)
+
+
+def test_v14_backup_and_migration(tmp_path, monkeypatch):
+    import json
+    from app.services import trendline_breakout as worker
+    monkeypatch.setattr(worker, "COMPACT", "v14")
+    path = tmp_path / "paper-v14-72h.json"
+    state = dict(position={"entry":100}, closed=[{"net":5}], compact="v14",
+                 pivot_cap_ms=72*HOUR, detector_version=worker.DETECTOR_VERSION,
+                 min_angle=30, max_angle=65)
+    book = dict(balance=1005,states={"BTC":state})
+    worker.save(path,book)
+    before = path.read_bytes()
+    worker.backup_v14_before_migration(path,book)
+    worker.migrate_detector(state, [bar(i,100) for i in range(80)])
+    worker.save(path,book)
+    worker.backup_v14_before_migration(path,book)
+    assert path.with_name("paper-v14-before-60h.json").read_bytes() == before
+    assert state["position"] == {"entry":100} and state["closed"] == [{"net":5}]
+    assert state["pivot_cap_ms"] == 60*HOUR
+    assert json.loads(path.read_bytes())["balance"] == 1005
