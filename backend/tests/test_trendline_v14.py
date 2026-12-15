@@ -179,7 +179,7 @@ assert json.loads(legacy.read_text())["balance"]==123
 """
     subprocess.run([sys.executable, "-c", script], check=True,
                    cwd=Path(__file__).resolve().parents[1],
-                   env=dict(os.environ, DATA_DIR=str(tmp_path), TRENDLINE_ENTRY_ENGINE="14"))
+                   env=dict(os.environ, DATA_DIR=str(tmp_path), TRENDLINE_ENTRY_ENGINE="14", MARKET_HUB="0"))
 
 @pytest.mark.parametrize("atr,bars", [(2,16),(2.49,16),(2.5,12),(2.99,12),(3,8),(5,8)])
 def test_v14_independent_touches(atr, bars):
@@ -209,3 +209,50 @@ def test_v14_backup_and_migration(tmp_path, monkeypatch):
     assert state["position"] == {"entry":100} and state["closed"] == [{"net":5}]
     assert state["pivot_cap_ms"] == 60*HOUR
     assert json.loads(path.read_bytes())["balance"] == 1005
+
+
+def test_v14_hub_stocks_and_retired_position(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    import httpx
+    from app.services import trendline_breakout as w
+
+    monkeypatch.setenv("MARKET_HUB", "1")
+    monkeypatch.setattr(w, "V14_LIVE", True)
+    monkeypatch.setattr(w, "ENTRY_ENGINE", 14)
+    monkeypatch.setattr(w, "BOOK", tmp_path / "paper.json")
+    monkeypatch.setattr(w, "_HISTORY_CACHE", {})
+    monkeypatch.setattr(w, "migrate_detector", lambda *args: None)
+    crypto = v.SYMBOLS[:30]
+    stocks = ["AAPLUSDT", "SPYUSDT"] + [f"S{i}USDT" for i in range(28)]
+    rows = [dict(symbol=s, group=g) for g, items in
+            (("other", crypto), ("stocks", stocks)) for s in items]
+    client = httpx.AsyncClient
+    def handler(request):
+        assert request.url.path == "/universe"
+        return httpx.Response(200, json=dict(markets=rows, stamp=123))
+    monkeypatch.setattr(w.httpx, "AsyncClient", lambda **kw:
+                        client(transport=httpx.MockTransport(handler), **kw))
+    step = w.SCAN_STEP
+    monkeypatch.setattr(w, "time", lambda: 4000*step/1000)
+    seen = set()
+    class Feed:
+        async def _fetch_klines_window(self, symbol, interval, n, end_time_ms):
+            seen.add(symbol)
+            end = end_time_ms // step
+            return [Candle(100,101,99,100,i*step) for i in range(end-n,end)]
+    monkeypatch.setattr(w, "MarketDataService", Feed)
+    retired = v.SYMBOLS[-1]
+    old = dict(position={"entry":100}, closed=[{"net":5}],cursor=3999*step)
+    w.save(w.BOOK,dict(groups=dict(crypto=v.SYMBOLS,stocks=[]), balance=987,
+                       pivot_cap_ms=w.V14_MAX_SPAN, states={retired:old}))
+    for _ in range(2):
+        asyncio.run(w.tick())
+        b = json.loads(w.BOOK.read_text())
+        assert not b["errors"] and b["balance"] == 987
+        assert b["groups"] == dict(crypto=crypto,stocks=stocks)
+        assert seen == set(crypto+stocks+[retired])
+        assert b["states"][retired]["position"] == old["position"]
+        assert b["states"][retired]["closed"] == old["closed"]
+        rows.pop()  # A partial snapshot must not replace the good list.
+        seen.clear()
