@@ -7,8 +7,6 @@ Scores are heuristic structural scores, not probabilities.
 from math import atan, degrees
 
 HOUR = 3_600_000
-V14_MIN_BARS = 48
-V14_CONTACT_GAP = 4 * HOUR
 V14_MIN_SPAN = 12 * HOUR
 V14_MAX_SPAN = 60 * HOUR
 LOOKBACK = 720
@@ -98,7 +96,8 @@ def independent_contact(gap, elapsed_ms, excursion, compact):
     if excursion < 2:
         return False
     if compact == "v14":
-        return elapsed_ms >= V14_CONTACT_GAP
+        hours = 2 if excursion >= 3 else 3 if excursion >= 2.5 else 4
+        return elapsed_ms >= hours * HOUR
     return gap >= (4 if excursion >= 3 else 8 if excursion >= 2.5 else 12)
 
 
@@ -155,10 +154,6 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                     if bars[i].time_ms - bars[last["last"]].time_ms > limit:
                         return None
                     clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
-                elif wick and compact == "v14":
-                    # A shallow repeat cannot count or carry forward the old excursion.
-                    excursion = 0.0
-                    continue
                 elif wick:
                     previous_contact = contacts[-1]
                     continue
@@ -325,12 +320,12 @@ def valid_span(bars, a, b, compact):
     if not compact:
         return b-a >= MIN_SPAN
     if compact == "v14":
-        return b-a >= V14_MIN_BARS and V14_MIN_SPAN <= bars[b].time_ms-bars[a].time_ms <= V14_MAX_SPAN
+        return V14_MIN_SPAN <= bars[b].time_ms-bars[a].time_ms <= V14_MAX_SPAN
     limit = 168*HOUR
     return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= limit
 
 
-def ranked_zones(bars, previous=None, monitor=None, compact=False, *, broken=None, waiting=None):
+def ranked_zones(bars, previous=None, monitor=None, compact=False):
     """Rank distinct structures using only the supplied closed candle prefix."""
     bars=bars[-LOOKBACK:]
     result={"HIGH":[],"LOW":[]}
@@ -345,15 +340,10 @@ def ranked_zones(bars, previous=None, monitor=None, compact=False, *, broken=Non
         edge=[sign*body_edge(c, kind) for c in bars]
         opposite=[sign*(c.low if sign==1 else c.high) for c in bars]
         closes=[sign*c.close for c in bars]
-        if compact == "v14" and kind == waiting:
-            continue
-        cutoff = (broken or {}).get(kind) if compact == "v14" else None
         scales=pivot_radii(bars,atr,kind)
         points=sorted(scales)
         candidates=[]
         for j,b in enumerate(points):
-            if cutoff is not None and bars[b].time_ms <= cutoff:
-                continue
             for a in points[:j]:
                 if not valid_span(bars,a,b,compact) or edge[b]>=edge[a]:
                     continue
@@ -372,9 +362,9 @@ def ranked_zones(bars, previous=None, monitor=None, compact=False, *, broken=Non
     return result
 
 
-def best_zones(bars,previous=None,monitor=None,compact=False, *, broken=None, waiting=None):
+def best_zones(bars,previous=None,monitor=None,compact=False):
     """Bundle each primary with its independently monitored secondary."""
-    ranked=ranked_zones(bars,previous,monitor,compact,broken=broken,waiting=waiting)
+    ranked=ranked_zones(bars,previous,monitor,compact)
     return {kind:dict(zones[0],alternatives=zones[1:]) if zones else None
             for kind,zones in ranked.items()}
 
@@ -431,19 +421,4 @@ def structural_backfill(bars,compact=False):
                                 break
                         events.append(event)
                     break
-    if compact == "v14":
-        return distinct_breaks(events)
     return sorted(events,key=lambda e:e["time"])
-
-
-def distinct_breaks(events, broken=None):
-    """Keep the strongest simultaneous break per direction and require a new P2."""
-    cutoff = dict(broken or {})
-    result = []
-    for event in sorted(events, key=lambda e:(e["time"], -e["zone"]["score"])):
-        z = event["zone"]
-        if z["line"][1][0] <= cutoff.get(z["kind"], -1):
-            continue
-        cutoff[z["kind"]] = event["time"]
-        result.append(event)
-    return result

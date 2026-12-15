@@ -1,6 +1,5 @@
 """Multi-symbol trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
-from app.services.trendline_structure import distinct_breaks, V14_MIN_BARS, V14_CONTACT_GAP
 from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MIN_SPAN, V14_MAX_SPAN, V14_MIN_ANGLE, V14_MAX_ANGLE, accepted_angle
 from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
@@ -47,20 +46,10 @@ def observe_structure(state, bars):
         center = projected(z["line"],bar.time_ms)
         if "retest" not in e and bar.low<=center+z["half_width"] and bar.high>=center-z["half_width"]:
             e["retest"] = bar.time_ms
-    confirmed = []
     for pending in state.get("structural_probes",[]):
         z = pending["zone"]
         if pending["first_close"]==prev.time_ms and outside(z,bar,z["kind"]):
-            confirmed.append(dict(pending,time=bar.time_ms,side="LONG" if z["kind"]=="HIGH" else "SHORT"))
-    if COMPACT == "v14":
-        broken = state.setdefault("v14_broken_at", {})
-        # A first-close trading setup may already have locked this exact
-        # crossing. Still journal it on the second close.
-        earlier = {k:t for k,t in broken.items() if t != prev.time_ms}
-        confirmed = distinct_breaks(confirmed, earlier)
-        for event in confirmed:
-            broken[event["zone"]["kind"]] = event["time"]
-    events.extend(confirmed)
+            events.append(dict(pending,time=bar.time_ms,side="LONG" if z["kind"]=="HIGH" else "SHORT"))
     state["structural_breaks"] = events
     probes = []
     for z in state.get("structural_watch",[]):
@@ -72,12 +61,7 @@ def observe_structure(state, bars):
 def refresh_zones(state, bars):
     observe_structure(state,bars)
     monitor = []
-    options = {"compact": COMPACT} if COMPACT else {}
-    if COMPACT == "v14":
-        setup = state.get("setup") or {}
-        options.update(broken=state.get("v14_broken_at"),
-                       waiting=(setup.get("zone") or {}).get("kind"))
-    zones = best_zones(bars, state.get("zones"), monitor, **options)
+    zones = best_zones(bars,state.get("zones"),monitor,compact=COMPACT) if COMPACT else best_zones(bars,state.get("zones"),monitor)
     for primary in zones.values():
         if primary and primary["confirmed"]:
             monitor.extend([primary,*primary.get("alternatives",[])])
@@ -88,9 +72,19 @@ def refresh_zones(state, bars):
     state["history_bars"] = min(len(bars), LOOKBACK)
 
 
+def restoring_v14(state):
+    return state.get("structure_policy") in ("14.1", "14.2")
+
+
 def migrate_detector(state, history):
+    if COMPACT == "v14" and restoring_v14(state):
+        # Rebuild the old scanner even when both versions have the same pivot cap.
+        for key in ("structure_policy", "v14_broken_at", "zones", "chart_breakouts", "pivot_cap_ms"):
+            state.pop(key, None)
+        state["lines"] = {}
+
     if state.get("detector_version") == DETECTOR_VERSION and state.get("compact",False)==COMPACT and (
-        COMPACT != "v14" or (state.get("structure_policy") == "14.1" and state.get("pivot_cap_ms") == V14_MAX_SPAN
+        COMPACT != "v14" or (state.get("pivot_cap_ms") == V14_MAX_SPAN
                              and state.get("min_angle") == V14_MIN_ANGLE
                              and state.get("max_angle") == V14_MAX_ANGLE)
     ):
@@ -106,7 +100,6 @@ def migrate_detector(state, history):
         if state.get("pivot_cap_ms") == 72*HOUR:
             state["setup"] = None
             state.pop("chart_breakouts", None)
-        state["structure_policy"] = "14.1"
         state["pivot_min_ms"] = V14_MIN_SPAN
         state["pivot_cap_ms"] = V14_MAX_SPAN
         state["min_angle"] = V14_MIN_ANGLE
@@ -116,8 +109,7 @@ def migrate_detector(state, history):
         if not state.get("position") and setup and (
             not accepted_angle(abs(zone.get("angle", 0)), COMPACT)
             or len(anchors) != 2 or not V14_MIN_SPAN <= anchors[1][0] - anchors[0][0] <= V14_MAX_SPAN
-            or zone.get("span", 0) < V14_MIN_BARS
-            or any(not V14_CONTACT_GAP <= b["first"]-a["last"] <= V14_MAX_SPAN for a,b in
+            or any(b["first"]-a["last"] > V14_MAX_SPAN for a,b in
                    zip(zone.get("clusters", []), zone.get("clusters", [])[1:]))
             or (setup.get("engine") == 14 and "swing" not in setup)
         ):
@@ -135,15 +127,6 @@ def migrate_detector(state, history):
         state.pop("breakout_probe", None)
     state["compact"] = COMPACT
     state["structural_breaks"] = structural_backfill(history,compact=COMPACT) if COMPACT else structural_backfill(history)
-    if COMPACT == "v14":
-        broken = state.setdefault("v14_broken_at", {})
-        for event in state["structural_breaks"]:
-            kind = event["zone"]["kind"]
-            broken[kind] = max(broken.get(kind, -1), event["time"])
-        current = state.get("setup") or {}
-        kind = (current.get("zone") or {}).get("kind")
-        if kind and "broken" in current:
-            broken[kind] = max(broken.get(kind, -1), current["broken"])
     state["observed_at"] = history[-1].time_ms if history else -1
     state.pop("structural_probes",None)
     state.pop("structural_watch",None)
@@ -389,28 +372,13 @@ def hourly(book,symbol,bars,i,enabled):
         probe = state.pop("breakout_probe")
         options = [probe,*probe.get("others",[])]
         if ENTRY_ENGINE==14 and V14_FILTERS in ("break","all"):
-            locks = state.get("v14_broken_at", {})
-            options = [p for p in options
-                       if p["zone"]["line"][1][0] > locks.get(p["kind"], -1)
-                       and entry14.valid_break(p,bars[i],previous_zones.get(p["kind"]))]
+            options = [p for p in options if entry14.valid_break(p,bars[i],previous_zones.get(p["kind"]))]
         winners = strongest(options)
         if winners:
             context = entry14.complete_hours(bars[:i+1]) if V14_LIVE else bars[:i+1]
             state["setup"] = entry11.arm(winners[0],context,SCAN_STEP)
             state["setup"]["engine"] = ENTRY_ENGINE
             if ENTRY_ENGINE == 14:
-                # process() already refreshed zones on this candle. Retire that
-                # direction immediately, without changing the frozen setup.
-                kind = winners[0]["kind"]
-                state.setdefault("v14_broken_at", {})[kind] = bars[i].time_ms
-                state["structural_probes"] = [p for p in state.get("structural_probes", [])
-                                              if p["zone"]["kind"] != kind]
-                state["structural_probes"].append(dict(first_close=bars[i].time_ms,
-                                                       zone=winners[0]["zone"]))
-                state["zones"][kind] = None
-                state["lines"][kind] = None
-                state["structural_watch"] = [z for z in state.get("structural_watch", [])
-                                             if z["kind"] != kind]
                 state["setup"]["swing"] = entry14.breakout_swing(
                     context, state["setup"]["side"]
                 )
@@ -496,10 +464,11 @@ async def execution_feed(service,symbol,start,now,crypto):
 
 
 def backup_v14_before_migration(path, book):
-    if book.get("pivot_cap_ms") == V14_MAX_SPAN or not path.exists():
+    rollback = any(restoring_v14(st) for st in book.get("states", {}).values())
+    if not path.exists() or (not rollback and book.get("pivot_cap_ms") == V14_MAX_SPAN):
         return
     # save() atomically replaces the live file. Keep an independent byte copy.
-    backup = path.with_name("paper-v14-before-60h.json")
+    backup = path.with_name("paper-before-v14-restore.json" if rollback else "paper-v14-before-60h.json")
     if backup.exists():
         json.loads(backup.read_bytes())
         return
