@@ -56,7 +56,7 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
 def test_v14_pivot_limit_elapsed_hours():
     from app.services.trendline_structure import valid_span
     bars = [bar(i, 100) for i in range(169)]
-    for i, expected in ((11, False), (12, True), (60, True), (61, False), (96, False), (168, False)):
+    for i, expected in ((11, False), (12, False), (47, False), (48, True), (60, True), (61, False), (96, False), (168, False)):
         assert valid_span(bars, 0, i, "v14") == expected
     assert valid_span(bars, 0, 168, "validated")
     assert valid_span(bars, 0, 168, True)
@@ -81,7 +81,7 @@ def test_v14_migration_drops_stale_setup(monkeypatch):
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
         worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
         assert state["pivot_cap_ms"] == 60*HOUR
-        assert bool(state["setup"]) == (12 <= hours <= 60)
+        assert bool(state["setup"]) == (48 <= hours <= 60)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
 
 
@@ -181,7 +181,7 @@ assert json.loads(legacy.read_text())["balance"]==123
                    cwd=Path(__file__).resolve().parents[1],
                    env=dict(os.environ, DATA_DIR=str(tmp_path), TRENDLINE_ENTRY_ENGINE="14", MARKET_HUB="0"))
 
-@pytest.mark.parametrize("atr,bars", [(2,16),(2.49,16),(2.5,12),(2.99,12),(3,8),(5,8)])
+@pytest.mark.parametrize("atr,bars", [(2,16),(2.49,16),(2.5,16),(2.99,16),(3,16),(5,16)])
 def test_v14_independent_touches(atr, bars):
     from app.services.trendline_structure import independent_contact
     assert independent_contact(bars, bars*HOUR//4, atr, "v14")
@@ -256,3 +256,80 @@ def test_v14_hub_stocks_and_retired_position(tmp_path, monkeypatch):
         assert b["states"][retired]["closed"] == old["closed"]
         rows.pop()  # A partial snapshot must not replace the good list.
         seen.clear()
+
+
+def test_v14_sessions_require_actual_bars_and_elapsed_time():
+    from app.services.trendline_structure import valid_span
+    rows = [Candle(1,1,1,1,i*HOUR//4 + (12*HOUR if i>20 else 0)) for i in range(49)]
+    assert not valid_span(rows,0,47,"v14")
+    assert valid_span(rows,0,48,"v14")
+    assert not valid_span([Candle(1,1,1,1,i*HOUR//6) for i in range(49)],0,48,"v14")
+
+
+def test_v14_structure_history_blocks_reanchoring():
+    from app.services.trendline_structure import distinct_breaks
+    def event(t, p2, kind="HIGH", score=80):
+        return dict(time=t,zone=dict(line=[[1,110],[p2,100]],kind=kind,score=score))
+    first = event(100,70)
+    other = event(101,65,"LOW")
+    fresh = event(130,105)
+    assert distinct_breaks([first,event(100,80,score=70),event(101,95),
+                            other,event(120,100),fresh]) == [first,other,fresh]
+
+
+def test_v14_wait_lock_and_fresh_pivot_after_restart(monkeypatch):
+    from app.services import trendline_structure as st
+    from app.services import trendline_breakout as w
+    import json
+    monkeypatch.setattr(w,"COMPACT","v14")
+    rows = [Candle(100,102,98,100,i*HOUR//4) for i in range(110)]
+    monkeypatch.setattr(st,"pivot_radii",lambda *args:{15:4,65:4,90:4})
+    monkeypatch.setattr(st,"body_edge",lambda c,k:
+                        (1 if k=="HIGH" else -1)*(100-c.time_ms/HOUR))
+    calls = []
+    def evaluate(bars,atr,kind,a,b,*args):
+        calls.append((kind,b))
+    monkeypatch.setattr(st,"_evaluate",evaluate)
+    state = dict(setup=dict(zone=dict(kind="HIGH")), v14_broken_at={"HIGH":rows[65].time_ms})
+    w.refresh_zones(state,rows)
+    assert calls and all(k=="LOW" for k,b in calls)
+    state = json.loads(json.dumps(state))
+    state["setup"] = None
+    calls.clear()
+    w.refresh_zones(state, rows)
+    assert ("HIGH",90) in calls and ("HIGH",65) not in calls
+    assert ("LOW",65) in calls
+
+
+def test_v14_freeze_on_break_and_record_once(monkeypatch):
+    from app.services import trendline_breakout as w
+    monkeypatch.setattr(w, "ENTRY_ENGINE", 14)
+    monkeypatch.setattr(w, "V14_LIVE", True)
+    monkeypatch.setattr(w, "COMPACT", "v14")
+    monkeypatch.setattr(w, "SCAN_STEP", HOUR//4)
+    bars = [Candle(99,100,98,99,i*HOUR//4) for i in range(100)]
+    bars.extend(Candle(99,104,98,103,i*HOUR//4) for i in range(100,103))
+    z = dict(zone(),kind="HIGH",score=88,clusters=[],line=[[0,101],[12*HOUR,100]])
+    state = dict(position=None,setup=None,lines={},closed=[],zones={"HIGH":z,"LOW":None},
+                 structural_watch=[z],cursor=bars[99].time_ms)
+    book = dict(balance=1000,states={"TEST":state})
+    w.hourly(book,"TEST",bars,100,True)
+    assert state["setup"]["line"] == z["line"] and state["zones"]["HIGH"] is None
+    for i in [101,102]:
+        w.hourly(book,"TEST",bars,i,True)
+    assert state["setup"]["line"] == z["line"]
+    assert state["v14_broken_at"]["HIGH"] == bars[101].time_ms
+    assert len(state["structural_breaks"]) == 1
+
+
+@pytest.mark.parametrize("kind,sign", [("HIGH",1),("LOW",-1)])
+def test_v14_groups_nearby_reactions_even_after_strong_move(kind,sign):
+    from app.services.trendline_structure import best_zones
+    bars = []
+    for i in range(145):
+        distance = min(abs(i-j) for j in (20, 32, 113, 125))
+        price = 100 - sign*(.035*i + min(4, distance*.8))
+        bars.append(Candle(price, price+.5, price-.5, price, i*HOUR//4))
+    z = best_zones(bars,compact="v14")[kind]
+    assert z["confirmed"] and len(z["clusters"]) == 2
+    assert all(c["raw"] >= 2 for c in z["clusters"])
