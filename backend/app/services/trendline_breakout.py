@@ -480,9 +480,9 @@ async def tick():
     allow_entries = True
     if V14_LIVE:
         backup_v14_before_migration(BOOK, book)
-        book.update(pivot_cap_ms=V14_MAX_SPAN, groups=dict(crypto=entry14.SYMBOLS, stocks=[]), updated=int(time()),
+        book.update(pivot_cap_ms=V14_MAX_SPAN,
                     interval=INTERVAL, margin=MARGIN, leverage=LEVERAGE, initial_balance=1000.)
-    elif os.getenv("MARKET_HUB") == "1":
+    if os.getenv("MARKET_HUB") == "1":
         try:
             async with httpx.AsyncClient(timeout=10) as client:
                 response = await client.get("http://market-hub:8010/universe")
@@ -490,12 +490,17 @@ async def tick():
                 snapshot = response.json()
             groups = {key:[m["symbol"] for m in snapshot["markets"] if m["group"]==group]
                       for key,group in (("crypto","other"),("stocks","stocks"))}
+            if V14_LIVE and (any(len(g) != 30 for g in groups.values())
+                             or len(set(groups["crypto"] + groups["stocks"])) != 60):
+                raise ValueError("Incomplete Market Hub universe for V14")
             book.update(groups=groups,updated=snapshot["stamp"])
         except Exception:
             if "groups" not in book:
                 raise
             allow_entries = False
             logger.exception("Ranking unavailable, managing existing positions only")
+    elif V14_LIVE:
+        book.update(groups=dict(crypto=entry14.SYMBOLS, stocks=[]), updated=int(time()))
     elif time()-book["updated"] >= 7*86400:
         try:
             groups = await rankings(service)
@@ -577,7 +582,7 @@ async def tick():
     if V14_LIVE:
         # Match replay ordering. Historical bars can settle positions but never fill late.
         for t,symbol,i in sorted(events):
-            enabled = symbol in active and 0 <= int(time()*1000)-(t+SCAN_STEP) <= 180000
+            enabled = allow_entries and symbol in active and 0 <= int(time()*1000)-(t+SCAN_STEP) <= 180000
             quarter(book,symbol,histories[symbol],i,enabled)
             hourly(book,symbol,histories[symbol],i,enabled)
         for symbol,bar in forming.items():
