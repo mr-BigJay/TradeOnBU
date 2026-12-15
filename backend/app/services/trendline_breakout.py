@@ -1,6 +1,6 @@
 """Multi-symbol trendline paper journal. Prices and outcomes are per unit, gross."""
 import asyncio
-from app.services.trendline_structure import distinct_breaks, V14_MIN_BARS, V14_CONTACT_GAP
+from app.services.trendline_structure import distinct_breaks, V14_MIN_BARS, V14_MAX_BARS, v14_saved_spacing
 from app.services.trendline_structure import STRUCTURAL_WINDOW, structural_backfill, V14_MIN_SPAN, V14_MAX_SPAN, V14_MIN_ANGLE, V14_MAX_ANGLE, accepted_angle
 from app.services import trendline_v14 as entry14, trendline_entry as entry8, trendline_v11 as entry11
 import json
@@ -90,7 +90,7 @@ def refresh_zones(state, bars):
 
 def migrate_detector(state, history):
     if state.get("detector_version") == DETECTOR_VERSION and state.get("compact",False)==COMPACT and (
-        COMPACT != "v14" or (state.get("structure_policy") == "14.1" and state.get("pivot_cap_ms") == V14_MAX_SPAN
+        COMPACT != "v14" or (state.get("structure_policy") == "14.2" and state.get("pivot_cap_ms") == V14_MAX_SPAN
                              and state.get("min_angle") == V14_MIN_ANGLE
                              and state.get("max_angle") == V14_MAX_ANGLE)
     ):
@@ -106,7 +106,7 @@ def migrate_detector(state, history):
         if state.get("pivot_cap_ms") == 72*HOUR:
             state["setup"] = None
             state.pop("chart_breakouts", None)
-        state["structure_policy"] = "14.1"
+        state["structure_policy"] = "14.2"
         state["pivot_min_ms"] = V14_MIN_SPAN
         state["pivot_cap_ms"] = V14_MAX_SPAN
         state["min_angle"] = V14_MIN_ANGLE
@@ -116,9 +116,8 @@ def migrate_detector(state, history):
         if not state.get("position") and setup and (
             not accepted_angle(abs(zone.get("angle", 0)), COMPACT)
             or len(anchors) != 2 or not V14_MIN_SPAN <= anchors[1][0] - anchors[0][0] <= V14_MAX_SPAN
-            or zone.get("span", 0) < V14_MIN_BARS
-            or any(not V14_CONTACT_GAP <= b["first"]-a["last"] <= V14_MAX_SPAN for a,b in
-                   zip(zone.get("clusters", []), zone.get("clusters", [])[1:]))
+            or not V14_MIN_BARS <= zone.get("span", 0) <= V14_MAX_BARS
+            or not v14_saved_spacing(zone.get("clusters", []), history)
             or (setup.get("engine") == 14 and "swing" not in setup)
         ):
             state["setup"] = None
@@ -499,7 +498,7 @@ def backup_v14_before_migration(path, book):
     if book.get("pivot_cap_ms") == V14_MAX_SPAN or not path.exists():
         return
     # save() atomically replaces the live file. Keep an independent byte copy.
-    backup = path.with_name("paper-v14-before-60h.json")
+    backup = path.with_name("paper-v14-before-14.2.json")
     if backup.exists():
         json.loads(backup.read_bytes())
         return

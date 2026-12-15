@@ -96,7 +96,7 @@ function makeOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>Ov
           for(const e of layers.structures){
             const z=e.zone,col=z.kind==="HIGH"?"#a78bfa":"#2dd4bf";
             ctx.save();
-            ctx.globalAlpha *= r.structure_policy === "14.1" ? .45 : .7;
+            ctx.globalAlpha *= (r.structure_policy === "14.1" || r.structure_policy === "14.2") ? .45 : .7;
             line(z.line,z.half_width,col,[7,5],e.time);
             ctx.save();
             ctx.globalAlpha*=.4;

@@ -10,7 +10,11 @@ HOUR = 3_600_000
 V14_MIN_BARS = 48
 V14_CONTACT_GAP = 4 * HOUR
 V14_MIN_SPAN = 12 * HOUR
-V14_MAX_SPAN = 60 * HOUR
+V14_MAX_SPAN = 36 * HOUR
+V14_MAX_BARS = 144
+V14_MIN_CONTACT_BARS = 16
+V14_MAX_CONTACT_BARS = 96
+V14_MAX_CONTACT_GAP = 24 * HOUR
 LOOKBACK = 720
 DISPLAY_BARS = LOOKBACK  # Presentation only: expose the complete analysis window.
 MIN_SPAN = 45
@@ -98,8 +102,38 @@ def independent_contact(gap, elapsed_ms, excursion, compact):
     if excursion < 2:
         return False
     if compact == "v14":
-        return elapsed_ms >= V14_CONTACT_GAP
+        return gap >= V14_MIN_CONTACT_BARS and elapsed_ms >= V14_CONTACT_GAP
     return gap >= (4 if excursion >= 3 else 8 if excursion >= 2.5 else 12)
+
+
+def v14_spacing(clusters, timestamps):
+    """Measure consecutive cluster starts in real bars, before any retest."""
+    if len(clusters) < 2:
+        return False
+    previous = None
+    for left, right in zip(clusters, clusters[1:]):
+        a, b = left["first"], right["first"]
+        gap = b - a
+        if not V14_MIN_CONTACT_BARS <= gap <= V14_MAX_CONTACT_BARS:
+            return False
+        if timestamps[b] - timestamps[a] > V14_MAX_CONTACT_GAP:
+            return False
+        if previous is not None and max(previous, gap) > 2 * min(previous, gap):
+            return False
+        previous = gap
+    return True
+
+
+def v14_saved_spacing(clusters, history):
+    indices = {bar.time_ms: i for i, bar in enumerate(history)}
+    if any(c.get("first") not in indices or c.get("last") not in indices for c in clusters):
+        return False
+    if any(b["first"] - a["last"] < V14_CONTACT_GAP or
+           indices[b["first"]] - indices[a["last"]] < V14_MIN_CONTACT_BARS
+           for a, b in zip(clusters, clusters[1:])):
+        return False
+    return v14_spacing([dict(first=indices[c["first"]]) for c in clusters],
+                       [bar.time_ms for bar in history])
 
 
 def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_scales=None, compact=False):
@@ -151,7 +185,7 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
                 # split a cluster just because the previous candle was volatile.
                 elapsed_ms = bars[i].time_ms - bars[i-gap].time_ms
                 if independent_contact(gap, elapsed_ms, excursion, compact):
-                    limit = V14_MAX_SPAN if compact == "v14" else MAX_TOUCH_GAP
+                    limit = V14_MAX_CONTACT_GAP if compact == "v14" else MAX_TOUCH_GAP
                     if bars[i].time_ms - bars[last["last"]].time_ms > limit:
                         return None
                     clusters.append(dict(first=i,last=i,raw=1,wicks=int(wick),errors=[abs(delta)]))
@@ -179,6 +213,8 @@ def _evaluate(bars, atr, kind, a, b, edge, opposite, closes, atr_prefix, pivot_s
         return None
     # The second anchor must belong to a different structural cluster.
     if not any(c["first"] <= b <= c["last"] for c in clusters[1:]):
+        return None
+    if compact == "v14" and not v14_spacing(clusters, {c["first"]: bars[c["first"]].time_ms for c in clusters}):
         return None
     reactions = []
     for k,c in enumerate(clusters):
@@ -325,7 +361,7 @@ def valid_span(bars, a, b, compact):
     if not compact:
         return b-a >= MIN_SPAN
     if compact == "v14":
-        return b-a >= V14_MIN_BARS and V14_MIN_SPAN <= bars[b].time_ms-bars[a].time_ms <= V14_MAX_SPAN
+        return V14_MIN_BARS <= b-a <= V14_MAX_BARS and V14_MIN_SPAN <= bars[b].time_ms-bars[a].time_ms <= V14_MAX_SPAN
     limit = 168*HOUR
     return b-a >= 24 and bars[b].time_ms-bars[a].time_ms <= limit
 

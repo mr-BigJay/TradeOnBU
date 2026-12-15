@@ -56,7 +56,7 @@ def test_trigger_strictly_beyond_wick(sign,monkeypatch):
 def test_v14_pivot_limit_elapsed_hours():
     from app.services.trendline_structure import valid_span
     bars = [bar(i, 100) for i in range(169)]
-    for i, expected in ((11, False), (12, False), (47, False), (48, True), (60, True), (61, False), (96, False), (168, False)):
+    for i, expected in ((11, False), (12, False), (47, False), (48, False), (60, False), (61, False), (96, False), (168, False)):
         assert valid_span(bars, 0, i, "v14") == expected
     assert valid_span(bars, 0, 168, "validated")
     assert valid_span(bars, 0, 168, True)
@@ -68,20 +68,20 @@ def test_v14_quarter_hour_limit():
     bars = [Candle(100, 100, 100, 100, i * HOUR // 4) for i in range(290)]
     assert not valid_span(bars, 0, 47, "v14")
     assert valid_span(bars, 0, 48, "v14")
-    assert valid_span(bars, 0, 240, "v14")
-    assert not valid_span(bars, 0, 241, "v14")
+    assert valid_span(bars, 0, 144, "v14")
+    assert not valid_span(bars, 0, 145, "v14")
 
 
 def test_v14_migration_drops_stale_setup(monkeypatch):
     from app.services import trendline_breakout as worker
     monkeypatch.setattr(worker, "COMPACT", "v14")
-    for hours in (11, 12, 60, 61, 72):
-        setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-35, line=[[0, 120], [hours*HOUR, 110]], span=hours))
+    for hours in (11, 12, 24, 25, 36, 37, 60, 72):
+        setup = dict(engine=14, swing={"price": 99}, zone=dict(angle=-35, line=[[0, 120], [hours*HOUR, 110]], span=hours*4, clusters=[dict(first=t,last=t) for t in (0,hours*HOUR)]))
         state = dict(compact="v14", pivot_cap_ms=96*HOUR, min_angle=30, max_angle=65, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
-        worker.migrate_detector(state, [bar(i, 100) for i in range(130)])
-        assert state["pivot_cap_ms"] == 60*HOUR
-        assert bool(state["setup"]) == (48 <= hours <= 60)
+        worker.migrate_detector(state, [Candle(100,100,100,100,i*HOUR//4) for i in range(290)])
+        assert state["pivot_cap_ms"] == 36*HOUR
+        assert bool(state["setup"]) == (12 <= hours <= 24)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
 
 
@@ -127,10 +127,10 @@ def test_v14_angle_upgrade(monkeypatch):
     monkeypatch.setattr(worker, "COMPACT", "v14")
     for angle in (-10.23, 10.23, -20, 20, -30, 30, 65, -65, 66):
         setup = dict(engine=14, swing={"price":99}, zone=dict(
-            angle=angle,line=[[0,120],[60*HOUR,110]],span=60))
+            angle=angle,line=[[0,120],[15*HOUR,110]],span=60, clusters=[dict(first=t,last=t) for t in (0,15*HOUR)]))
         state = dict(compact="v14", pivot_cap_ms=60*HOUR, detector_version=worker.DETECTOR_VERSION,
                      setup=setup, v14_pending={"HIGH":{}}, v14_breaks={"LOW":{}})
-        worker.migrate_detector(state, [bar(i,100) for i in range(80)])
+        worker.migrate_detector(state, [Candle(100,100,100,100,i*HOUR//4) for i in range(80)])
         assert bool(state["setup"]) == (30 <= abs(angle) <= 65)
         assert not state.get("v14_pending") and not state.get("v14_breaks")
 
@@ -202,12 +202,12 @@ def test_v14_backup_and_migration(tmp_path, monkeypatch):
     worker.save(path,book)
     before = path.read_bytes()
     worker.backup_v14_before_migration(path,book)
-    worker.migrate_detector(state, [bar(i,100) for i in range(80)])
+    worker.migrate_detector(state, [Candle(100,100,100,100,i*HOUR//4) for i in range(80)])
     worker.save(path,book)
     worker.backup_v14_before_migration(path,book)
-    assert path.with_name("paper-v14-before-60h.json").read_bytes() == before
+    assert path.with_name("paper-v14-before-14.2.json").read_bytes() == before
     assert state["position"] == {"entry":100} and state["closed"] == [{"net":5}]
-    assert state["pivot_cap_ms"] == 60*HOUR
+    assert state["pivot_cap_ms"] == 36*HOUR
     assert json.loads(path.read_bytes())["balance"] == 1005
 
 
@@ -333,3 +333,15 @@ def test_v14_groups_nearby_reactions_even_after_strong_move(kind,sign):
     z = best_zones(bars,compact="v14")[kind]
     assert z["confirmed"] and len(z["clusters"]) == 2
     assert all(c["raw"] >= 2 for c in z["clusters"])
+
+
+@pytest.mark.parametrize("gaps,expected", [
+    ([80,65,90,75],True), ([50,70,45,60],True), ([200,50],False),
+    ([120,15,18],False), ([96,48,96],True), ([96,47],False),
+    ([16,32],True), ([16,33],False), ([97],False), ([15],False),
+])
+def test_v142_contact_spacing(gaps, expected):
+    from itertools import accumulate
+    from app.services.trendline_structure import v14_spacing
+    clusters = [dict(first=i) for i in accumulate(gaps, initial=0)]
+    assert v14_spacing(clusters, [i*HOUR//4 for i in range(sum(gaps)+1)]) == expected
