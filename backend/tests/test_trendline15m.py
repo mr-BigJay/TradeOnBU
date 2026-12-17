@@ -101,3 +101,41 @@ async def test_hub_15m_closed_only():
     assert len(await worker.candles(Feed(), "BTCUSDT", 100 * T, [])) == 100
     with pytest.raises(ValueError):
         await worker.candles(Feed(), "BTCUSDT", 99 * T, [])
+
+
+@pytest.mark.asyncio
+async def test_single_subscription_frame_for_all_60_symbols():
+    import json
+    from unittest.mock import AsyncMock
+
+    symbols = tuple(f"TEST{i}USDT" for i in range(60))
+    ws = AsyncMock()
+    await worker.subscribe(ws, symbols)
+    ws.send.assert_awaited_once()
+    assert json.loads(ws.send.await_args.args[0]) == {
+        "op": "subscribe",
+        "args": [{"symbol": s, "ch": "trade"} for s in symbols],
+    }
+
+
+@pytest.mark.asyncio
+async def test_disconnect_backoff(monkeypatch):
+    from unittest.mock import Mock
+
+    delays = []
+
+    async def sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 7:
+            raise worker.asyncio.CancelledError
+
+    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+    monkeypatch.setattr(
+        worker.websockets, "connect", Mock(side_effect=ConnectionError())
+    )
+    book = {"states": {"BTCUSDT": {"setup": {"away": 3}}}}
+    with pytest.raises(worker.asyncio.CancelledError):
+        await worker.stream(book, {}, {})
+    assert delays == [5, 10, 20, 40, 80, 120, 120]
+    assert book["disconnects"] == 7 and not book["connected"]
+    assert book["states"]["BTCUSDT"]["setup"] is None

@@ -134,26 +134,25 @@ async def scan(book, history, queues):
             await asyncio.sleep(2)
 
 
+async def subscribe(ws, symbols):
+    # Bitunix disconnects above five messages/sec, but permits 300
+    # channels per connection. Send our entire universe in one frame.
+    args = [dict(symbol=s, ch="trade") for s in symbols]
+    await ws.send(json.dumps(dict(op="subscribe", args=args)))
+
+
 async def stream(book, history, queues):
+    delay = 5
+    book["disconnects"] = 0
     while True:
         symbols = tuple(book["states"])
         if not symbols:
             await asyncio.sleep(1)
             continue
+        started = monotonic()
         try:
             async with websockets.connect("wss://fapi.bitunix.com/public/") as ws:
-                for i in range(0, len(symbols), 10):
-                    await ws.send(
-                        json.dumps(
-                            dict(
-                                op="subscribe",
-                                args=[
-                                    dict(symbol=s, ch="trade")
-                                    for s in symbols[i : i + 10]
-                                ],
-                            )
-                        )
-                    )
+                await subscribe(ws, symbols)
                 ping, last = monotonic(), monotonic()
                 while symbols == tuple(book["states"]):
                     if monotonic() - ping >= 15:
@@ -177,6 +176,8 @@ async def stream(book, history, queues):
                         if not ts or not -5000 <= now() - ts <= 30000:
                             continue
                         last = monotonic()
+                        if not book["connected"]:
+                            book["connected_since"] = now()
                         book["connected"] = True
                         price = float(tr["p"])
                         if state.get("position") or (
@@ -192,20 +193,33 @@ async def stream(book, history, queues):
                             else:
                                 queue.append((ts, price))
         except Exception as exc:
-            log.warning("trade stream: %s", exc)
+            if monotonic() - started >= 120 and book["connected"]:
+                delay = 5
+            book["disconnects"] += 1
+            book["last_disconnect"] = now()
+            log.warning("trade stream: %s (retry in %ss)", exc, delay)
+        else:
+            delay = 5
         book["connected"] = False
         # A first touch may have happened offline. Never fill a later touch as first.
         for st in book["states"].values():
             st["setup"] = None
         queues.clear()
-        await asyncio.sleep(2)
+        await asyncio.sleep(delay)
+        delay = min(120, delay * 2)
 
 
 async def main():
     book = (
         json.loads(BOOK.read_text()) if BOOK.exists() else dict(states={}, journal=[])
     )
-    book.update(version=VERSION, refresh=0, connected=False)
+    book.update(
+        version=VERSION,
+        refresh=0,
+        connected=False,
+        connected_since=None,
+        last_disconnect=None,
+    )
     for st in book["states"].values():
         st.update(setup=None, lines=[])
         st.pop("candles", None)

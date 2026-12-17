@@ -75,7 +75,7 @@ export function Trendline15m(){
  const s=data?.state,p=s?.position,a=s?.setup
  const online=data?.connected && Date.now()-data.updated<20000 && !failed
  return <section className="tl15" dir="rtl">
-  <header><strong>ترندلاین-15</strong><b dir="ltr">{data?.version??"15m.v10.1"}</b> آزمایشی · Bitunix
+  <header><strong>ترندلاین-15</strong><b dir="ltr">{data?.version??"15m.v10.2"}</b> آزمایشی · Bitunix
   <span style={{color:online?"#2dd4bf":"#fbbf24"}}>{failed?"خطای دریافت گزارش":online?"جریان معاملات متصل":"سرویس غیرفعال یا در حال اتصال"}</span>
   <span>پوزیشن باز {data?.markets.filter(m=>m.position).length??0}</span></header>
   {data?.error&&<p>خطای فهرست بازارها · {data.error}</p>}
