@@ -1,5 +1,6 @@
+import { reviewWindow, type Review } from "./srReview";
 import { useEffect, useRef, useState } from "react";
-import { createChart, ColorType, CrosshairMode, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
+import { createChart, ColorType, CrosshairMode, type AutoscaleInfo, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
 import { srWindow } from "./srWindow";
 import { zoneOrigin, zoneSpan, visiblePriceBounds, hourlyZoneVisible } from "./srZoneGeometry";
@@ -18,15 +19,39 @@ function showRange(chart:IChartApi,length:number,count:number){
   const visible=Math.min(length,count);
   chart.timeScale().setVisibleLogicalRange({from:length-visible-.5,to:length-1+Math.max(8,visible/3)});
 }
-function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean;bars:Bar[];heatBands:HeatBand[];frame:string;showContext:boolean}){
+function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{zones:Zone[];show:boolean;bars:Bar[];heatBands:HeatBand[];frame:string;showContext:boolean;review?:Review}){
   let redraw=()=>{};
   const renderer:ISeriesPrimitivePaneRenderer={
     draw(target){
       target.useMediaCoordinateSpace(({context:ctx,mediaSize:size})=>{
-        const {zones,show,bars,heatBands,frame,showContext}=get();if(!bars.length||(!show&&!heatBands.length))return;
+        const {zones,show,bars,heatBands,frame,showContext,review}=get();if(!bars.length||(!review&&!show&&!heatBands.length))return;
         const scale=chart.timeScale(),last=scale.timeToCoordinate(utc(bars[bars.length-1][0]));
         if(last==null)return;
         const range=scale.getVisibleLogicalRange();
+        if(review){
+          const window=reviewWindow(bars,review);
+          if(!window)return;
+          const {zone}=review;
+          const start=scale.timeToCoordinate(utc(Math.max(zone.first??bars[window.entry][0],bars[0][0])));
+          const end=scale.timeToCoordinate(utc(bars[window.exit][0]));
+          const top=series.priceToCoordinate(zone.high),bottom=series.priceToCoordinate(zone.low);
+          ctx.save();
+          if(show&&start!=null&&end!=null&&top!=null&&bottom!=null){
+            const color=zone.sign===1?"#2dd4bf":"#f0788f";
+            ctx.fillStyle=color+"25";ctx.strokeStyle=color+"aa";
+            ctx.fillRect(start,top,end-start,Math.max(2,bottom-top));
+            ctx.strokeRect(start,top,end-start,Math.max(2,bottom-top));
+          }
+          function dot(i:number,price:number,color:string){
+            const x=scale.timeToCoordinate(utc(bars[i][0])),y=series.priceToCoordinate(price);
+            if(x==null||y==null)return;
+            ctx.fillStyle=color;ctx.strokeStyle="#fff";ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.stroke();
+          }
+          dot(window.entry,review.entry,"#60a5fa");
+          if(review.exit!=null)dot(window.exit,review.exit,review.reason==="TP"?"#26a69a":"#ef5350");
+          ctx.restore();
+          return;
+        }
         const spacing=range?size.width/Math.max(1,range.to-range.from):8;
         const end=size.width-5;
         ctx.save();
@@ -96,13 +121,15 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
   return {primitive,refresh:()=>redraw()};
 }
 
-export function SRChart({symbol,frame,bars,zones,position}:{position?:{entry:number;stop:number;target:number;side:string;time:number};symbol:string;frame:string;bars:Bar[];zones:Zone[]}){
+export function SRChart({symbol,frame,bars,zones,position,review}:{review?:Review;position?:{entry:number;stop:number;target:number;side:string;time:number};symbol:string;frame:string;bars:Bar[];zones:Zone[]}){
+  const focus=review?reviewWindow(bars,review):null;
+  const focused=useRef(false);
   const host=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),seriesRef=useRef<ISeriesApi<"Candlestick">|null>(null);
   const overlayRef=useRef<ReturnType<typeof zoneOverlay>|null>(null),previous=useRef<Bar[]>([]);
   const [height,setHeight]=useState(480),[show,setShow]=useState(true),[hover,setHover]=useState<Bar|null>(null),[error,setError]=useState("");
   const [showContext,setShowContext]=useState(false);
   const [showHeat,setShowHeat]=useState(true),[heatmap,setHeatmap]=useState<Heatmap|null>(null),[heatError,setHeatError]=useState("");
-  const supported=symbol==="BTCUSDT";
+  const supported=!review&&symbol==="BTCUSDT";
   const currentHeat=heatmap?.symbol===symbol&&heatmap?.frame===frame?heatmap:null;
   const heatBands=showHeat&&supported?(currentHeat?.bands??[]):[];
   useEffect(()=>{
@@ -120,8 +147,8 @@ export function SRChart({symbol,frame,bars,zones,position}:{position?:{entry:num
     void load();const timer=window.setInterval(load,60000);
     return()=>{active=false;window.clearInterval(timer);};
   },[supported,showHeat,symbol,frame]);
-  const latest=useRef(bars),overlayState=useRef({zones,show,bars,heatBands,frame,showContext});
-  latest.current=bars;overlayState.current={zones,show,bars,heatBands,frame,showContext};
+  const latest=useRef(bars),overlayState=useRef({zones,show,bars,heatBands,frame,showContext,review});
+  latest.current=bars;overlayState.current={zones,show,bars,heatBands,frame,showContext,review};
   useEffect(()=>{
     const el=host.current;if(!el)return;
     let chart:IChartApi|undefined,observer:ResizeObserver|undefined;
@@ -163,18 +190,37 @@ export function SRChart({symbol,frame,bars,zones,position}:{position?:{entry:num
   useEffect(()=>{
     const series=seriesRef.current;
     if(!series||!position||frame!=="1h"||!bars.length)return;
+    if(review&&!focus)return;
+    if(review&&focus){
+      if(!focused.current){
+        chartRef.current?.timeScale().setVisibleLogicalRange({from:focus.from,to:focus.to});
+        focused.current=true;
+      }
+      series.applyOptions({priceLineVisible:false,lastValueVisible:false,autoscaleInfoProvider:(original:()=>AutoscaleInfo|null)=>{
+        const info=original();
+        if(info?.priceRange){
+          info.priceRange.minValue=Math.min(info.priceRange.minValue,review.stop,review.target,review.zone.low);
+          info.priceRange.maxValue=Math.max(info.priceRange.maxValue,review.stop,review.target,review.zone.high);
+        }
+        return info;
+      }});
+    }
     const level=(price:number,color:string,title:string)=>series.createPriceLine({price,color,title,lineWidth:1,lineStyle:2,axisLabelVisible:true});
     const lines=[level(position.entry,"#60a5fa","ENTRY"),level(position.stop,"#ef5350","SL"),level(position.target,"#26a69a","TP")];
     const long=position.side==="LONG";
     const time=position.time-3600000;
-    if(bars.some(b=>b[0]===time))series.setMarkers([{time:utc(time),position:long?"belowBar":"aboveBar",shape:long?"arrowUp":"arrowDown",color:long?"#26a69a":"#ef5350",text:position.side}]);
+    if(bars.some(b=>b[0]===time)){
+      const markers:Parameters<typeof series.setMarkers>[0]=[{time:utc(time),position:long?"belowBar":"aboveBar",shape:long?"arrowUp":"arrowDown",color:review?"#60a5fa":long?"#26a69a":"#ef5350",text:position.side}];
+      if(review?.ended&&focus)markers.push({time:utc(bars[focus.exit][0]),position:long?"aboveBar":"belowBar",shape:"circle",color:review.reason==="TP"?"#26a69a":"#ef5350",text:review.reason+" "+num(review.exit)});
+      series.setMarkers(markers);
+    }
     return ()=>{
       if(seriesRef.current===series){
         lines.forEach(line=>series.removePriceLine(line));
         series.setMarkers([]);
       }
     };
-  },[position,frame,bars]);
+  },[position,frame,bars,review]);
   const current=hover??bars[bars.length-1];
   const reset=(count:number)=>{if(chartRef.current)showRange(chartRef.current,bars.length,count);chartRef.current?.priceScale("right").applyOptions({autoScale:true});};
   return <div className="tl-pro sr-pro">
@@ -187,7 +233,8 @@ export function SRChart({symbol,frame,bars,zones,position}:{position?:{entry:num
       <span role="status">{heatError?"خطای دریافت هیت‌مپ":!currentHeat?"در انتظار داده":currentHeat.event_count===0?"در ۲۴ ساعت اخیر رویداد ثبت‌شده موجود نیست":`${currentHeat.event_count} رویداد · Binance ${currentHeat.sources.binance?.event_count??0} / Bybit ${currentHeat.sources.bybit?.event_count??0}`}</span>
       <small>لیکوییدیشن‌های ثبت‌شده گذشته؛ تخمین پوزیشن باز نیست. پوشش منابع ممکن است ناقص باشد.</small></>}
     </div>}
-    {!supported&&symbol&&<div className="sr-heat-controls"><small>هیت‌مپ فعلاً فقط برای BTCUSDT داده دارد.</small></div>}
+    {!review&&!supported&&symbol&&<div className="sr-heat-controls"><small>هیت‌مپ فعلاً فقط برای BTCUSDT داده دارد.</small></div>}
+    {review&&bars.length>0&&!focus&&<p className="sr-error">کندل ورود یا خروج در تاریخچهٔ موجود نیست.</p>}
     <div className="sr-chart-wrap" dir="ltr"><div className="tl-pro-chart sr-chart-host" ref={host} style={{height}} aria-label="TradingView Lightweight Charts"/>{!bars.length&&<div className="sr-chart-empty">در انتظار کندل معتبر</div>}</div>
     <div className="tl-pro-bottom"><div>{(frame==="1d"?[5,14,30,90,180]:[1,3,5,14,30,90]).map(days=><button type="button" key={days} disabled={!bars.length} onClick={()=>reset(srWindow(frame,days))}>{days}D</button>)}<button type="button" onClick={()=>reset(bars.length)}>All</button></div><label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/> نمایش نواحی</label>{frame==="1h"&&zones.some(z=>z.display_scope==="context")&&<label title="فقط در صورت قرار گرفتن در بازه قیمت کندل‌های قابل مشاهده"><input type="checkbox" checked={showContext} disabled={!show} onChange={e=>setShowContext(e.target.checked)}/> نواحی دور</label>}<a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a></div>
   </div>;

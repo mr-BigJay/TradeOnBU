@@ -30,7 +30,9 @@ def snapshot(symbol: str="", frame: str=Query("1h",pattern="^(1h|4h|1d)$")):
             trades.append(dict(trade,symbol=ticker,status="closed"))
     live=[t for t in trades if t["status"]!="closed"]
     recent=sorted((t for t in trades if t["status"]=="closed"),key=lambda t:t["ended"],reverse=True)
-    return {"paper":live+recent[:30],"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
+    history = sorted((t for t in trades if t["symbol"] == selected and t["status"] != "waiting"),
+                     key=lambda t: t["time"], reverse=True)[:3]
+    return {"symbol_history":history,"paper":live+recent[:30],"ready":True,"checked":report["checked"],"ranked_at":report["ranked_at"],
             "model_version":report.get("model_version"),"ranking":report["ranking"],"progress":report.get("progress"),"markets":rows,"symbol":selected,"detail":detail}
 
 
