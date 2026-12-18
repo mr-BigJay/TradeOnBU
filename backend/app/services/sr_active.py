@@ -1,8 +1,8 @@
-"""V1.9 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V2.0 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.9"
+VERSION="2.0"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 

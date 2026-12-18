@@ -1,5 +1,6 @@
 """Hourly closed-candle simulation. No exchange/account access. Results in gross R."""
 from copy import deepcopy
+from app.services.sr_context import evaluate, levels, plan
 from statistics import median
 
 from app.services.sr_active import lifecycle, local_ranges
@@ -29,30 +30,32 @@ def watch(bars, zones, old):
         sign = 1 if row["kind"] == "support" else -1
         atr = max(median(tr[i-24:i]), row["low"]*1e-10)
         tracked = [z for z in tracked if not (z["sign"] == sign and z["first"] == row["first"])]
-        tracked.append(dict(first=row["first"], sign=sign, low=row["low"], high=row["high"],
+        features = {k: row[k] for k in ("score","structure_type","flip","bos","displacement_atr") if k in row}
+        tracked.append(dict(**features, first=row["first"], sign=sign, low=row["low"], high=row["high"],
                             seen=bars[-1][0], atr=atr, state=row["state"], tests=row["retests"]))
     return tracked
 
 
-def signal(z, prev, bar, mode):
+def signal(z, bars, mode, known, audit):
+    prev, bar = bars[-2:]
     t, o, h, l, c = bar
     lo, hi, s = z["low"], z["high"], z["sign"]
     near, far = (hi, lo) if s == 1 else (lo, hi)
     direction = s if mode == "bounce" else -s
     edge = near if mode == "bounce" else far
     if mode == "bounce":
-        if z["state"] not in ("Fresh", "Tested") or z["tests"] >= 2:
-            return
         if s*(prev[4]-near) <= 0:
             return
     if l > hi or h < lo or direction*(c-o) <= 0 or direction*(c-edge) <= 0:
         return
-    stop = min(lo, l)-.1*z["atr"] if direction == 1 else max(hi, h)+.1*z["atr"]
-    target = c+2*(c-stop)
-    if min(stop,target) <= 0:
-        return
-    return dict(mode=mode, side="LONG" if direction == 1 else "SHORT",
-                time=t+HOUR, entry=c, stop=stop, target=target, zone=z)
+    bounce = mode == "bounce"
+    preferred = (z["bounce_score"] > z["breakout_score"] if bounce else
+                 z["breakout_score"] >= z["bounce_score"])
+    terms, reason = plan(z, bars, known, direction) if preferred else (None, "score")
+    audit.append(dict(time=t+HOUR, mode=mode, zone=z, reason=reason))
+    if terms:
+        return dict(mode=mode, side="LONG" if direction == 1 else "SHORT",
+                    time=t+HOUR, entry=c, zone=z, version="2.0", **terms)
 
 
 def settle(state, bar):
@@ -72,11 +75,11 @@ def settle(state, bar):
         state["position"] = None
 
 
-def update(previous, bars, zones):
+def update(previous, bars, zones, higher=()):
     """Bootstrap without historical fills. Scan only pre-existing levels on the next bar."""
     last = bars[-1][0]
     cursor = previous.get("cursor")
-    if cursor is not None and last <= cursor:
+    if cursor is not None and (last < cursor or (last == cursor and previous.get("version") == "2.0")):
         return previous
     state = deepcopy(previous)
     if cursor is not None:
@@ -85,6 +88,11 @@ def update(previous, bars, zones):
         for b in bars:
             if b[0] > cursor:
                 settle(state, b)
+    if state.get("version") != "2.0":
+        # Old entries keep their frozen exits. Rebuild only pending analysis.
+        state.update(version="2.0", watch=[], waiting=[], levels=[])
+    known = state.get("levels", [])
+    audit = []
     waiting = []
     signals = []
     if cursor is not None and bars[-2][0] == cursor and not state.get("position"):
@@ -95,23 +103,28 @@ def update(previous, bars, zones):
             far = z["low"] if s == 1 else z["high"]
             if last > item["expires"] or s*(bar[4]-far) >= 0:
                 continue
-            choice = signal(z, prev, bar, "retest")
+            choice = signal(z, bars, "retest", known, audit)
             if choice:
                 signals.append(choice)
             else:
                 waiting.append(item)
-        for z in state.get("watch", []):
+        for raw in state.get("watch", []):
+            z = evaluate(raw, bars[:-1], known)
             s = z["sign"]
             far = z["low"] if s == 1 else z["high"]
             beyond = -s*(bar[4]-far)
             if beyond > .35*z["atr"] or (beyond > 0 and s*(prev[4]-far) < 0):
+                z = evaluate(raw, bars[:-1], known, broken=True)
                 waiting.append(dict(zone=z, expires=last+6*HOUR))
             else:
-                choice = signal(z, prev, bar, "bounce")
+                choice = signal(z, bars, "bounce", known, audit)
                 if choice:
                     signals.append(choice)
     if signals and len({p["side"] for p in signals}) == 1:
-        state["position"] = signals[0]
+        state["position"] = max(signals, key=lambda p: p["zone"][
+            "bounce_score" if p["mode"]=="bounce" else "breakout_score"])
+    state["levels"] = levels(zones, higher)
+    state["decisions"] = (state.get("decisions", []) + audit)[-20:]
     state["waiting"] = [] if state.get("position") else waiting
     state["watch"] = watch(bars, zones, state.get("watch", []))
     state["cursor"] = last
