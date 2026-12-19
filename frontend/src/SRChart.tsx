@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createChart, ColorType, CrosshairMode, type AutoscaleInfo, type IChartApi, type ISeriesApi, type ISeriesPrimitive, type ISeriesPrimitivePaneRenderer, type Time, type UTCTimestamp } from "lightweight-charts";
 
 import { srWindow } from "./srWindow";
-import { zoneOrigin, zoneSpan, visiblePriceBounds, hourlyZoneVisible } from "./srZoneGeometry";
+import { flipSegment, zoneOrigin, zoneSpan, visiblePriceBounds, hourlyZoneVisible } from "./srZoneGeometry";
 import { apiFetch } from "./api";
 import { heatAnchor, heatSpan, heatColor, type HeatBand, type Heatmap } from "./srHeatmap";
 
@@ -79,9 +79,11 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
         const bounds=frame==="1h"?visiblePriceBounds(bars,range):null;
         for(const z of show?zones:[]){
           if(frame==="1h"&&!hourlyZoneVisible(z,bounds,showContext))continue;
-          const origin=z.broken_at??zoneOrigin(bars,z);
+          const origin=zoneOrigin(bars,z);
           if(origin==null)continue;
-          const span=zoneSpan(scale.timeToCoordinate(utc(origin)),last,size.width,spacing);
+          const originX=scale.timeToCoordinate(utc(origin));
+          if(originX==null)continue;
+          const span=zoneSpan(originX,last,size.width,spacing);
           if(!span)continue;
           const {start,future}=span;
           const high=series.priceToCoordinate(z.high),low=series.priceToCoordinate(z.low);
@@ -89,13 +91,32 @@ function zoneOverlay(chart:IChartApi,series:ISeriesApi<"Candlestick">,get:()=>{z
           const top=Math.max(0,Math.min(high,low)),bottom=Math.min(size.height,Math.max(high,low));
           if(bottom<=top)continue;
           const col=zoneColor(z),height=Math.max(1,bottom-top);
-          // One continuous price band: subtle behind history, stronger
-          // beyond the last bar. No full-width center lines or touch dots.
-          ctx.fillStyle=col+"15";ctx.fillRect(start,top,future-start,height);
-          ctx.fillStyle=col+"38";ctx.fillRect(future,top,end-future,height);
-          ctx.strokeStyle=col+"78";ctx.lineWidth=.8;
-          ctx.strokeRect(start+.5,top+.5,Math.max(0,end-start-1),Math.max(0,height-1));
-          if(end-future>=48)labels.push({y:(top+bottom)/2,start:future,text:(z.flip_watch?(z.state==="Pending"?"FLIP? ":"FLIP "):"")+(z.kind==="support"?"S":"R")+(z.structure_type==="external"?" MAIN":"")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
+          const band=(left:number,right:number,color:string)=>{
+            if(right<=left)return;
+            ctx.fillStyle=color+"15";ctx.fillRect(left,top,right-left,height);
+            ctx.strokeStyle=color+"78";ctx.lineWidth=.8;
+            ctx.strokeRect(left+.5,top+.5,Math.max(0,right-left-1),Math.max(0,height-1));
+          };
+          const breakX=z.flip_watch&&z.broken_at!=null?scale.timeToCoordinate(utc(z.broken_at)):null;
+          const flip=breakX!=null&&breakX>=originX?flipSegment(originX,breakX,z.kind):null;
+          const split=flip?.split??start;
+          band(split,end,col);
+          ctx.fillStyle=col+"26";ctx.fillRect(future,top,end-future,height);
+          if(flip){
+            const old=flip.original==="S"?"#2dd4bf":"#f0788f";
+            band(start,split,old);
+            ctx.save();
+            if(flip.showOrigin){
+              ctx.fillStyle=old;ctx.beginPath();
+              ctx.arc(start,flip.original==="S"?bottom:top,3,0,Math.PI*2);ctx.fill();
+            }
+            if(flip.showBreak){
+              ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();
+              ctx.moveTo(split,top-5);ctx.lineTo(split,bottom+5);ctx.stroke();
+            }
+            ctx.restore();
+          }
+          if(end-future>=48)labels.push({y:(top+bottom)/2,start:future,text:(z.flip_watch?(z.state==="Pending"?"FLIP? ":"FLIP "):"")+(flip?flip.original+"→":"")+(z.kind==="support"?"S":"R")+(z.structure_type==="external"?" MAIN":"")+" "+z.score+"  "+num(z.low)+" – "+num(z.high),color:col});
         }
         // Labels are kept entirely within the forward area and separated
         // vertically; the colored bands themselves retain their true scale.
