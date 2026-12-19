@@ -5,7 +5,7 @@ import "./trendline.css";
 import "./sr.css";
 
 type Market={symbol:string;group:string;rank:number;price:number;turnover:number;zones:Zone[];error?:string;pending?:boolean;last_closed?:number};
-type Trade={ended?:number;exit?:number;symbol:string;status:"open"|"waiting"|"closed";error?:string;time:number;expires:number;side:string;entry:number;target:number;stop:number;mode:string;result:number;reason:string;zone:{bounce_score?:number;breakout_score?:number;history_tests?:number;pressure?:boolean;confluence?:boolean;sign:number;low:number;high:number;state:string;tests:number}};
+type Trade={ended?:number;exit?:number;symbol:string;status:"open"|"waiting"|"closed";error?:string;time:number;expires:number;side:string;entry:number;target:number;stop:number;mode:string;result:number;reason:string;zone:{sign:number;low:number;high:number;state:string;tests:number}};
 type Report={symbol_history?:Trade[];paper?:Trade[];model_version?:string;progress?:{done:number;total:number;scanning:boolean};ready:boolean;checked?:number;markets:Market[];symbol?:string;detail?:{candles?:Bar[];zones?:Zone[];error?:string}};
 const pct=(n:number)=>n.toFixed(2)+"%";
 const stamp=(ms:number)=>new Date(ms).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -65,7 +65,6 @@ export function SRPage(){
             <span><b className={t.side==="LONG"?"sr-green":"sr-red"}>{t.side}</b>
             <b dir="ltr" className={t.reason==="TP"?"sr-green":t.reason==="SL"?"sr-red":""}>{t.status==="open"?"باز":t.reason+" "+t.result+"R"}</b></span>
             <small>{stamp(t.time)} · {t.mode==="bounce"?"برگشت":"شکست"}</small>
-            {t.zone.history_tests!=null&&<small style={{display:"block"}}>برگشت {t.zone.bounce_score} · شکست {t.zone.breakout_score} · {t.zone.history_tests} واکنش در ۳۰ روز{t.zone.confluence?" · 4H":""}{t.zone.pressure?" · فشار":""}</small>}
             <span>ورود <bdi>{num(t.entry)}</bdi></span>
             <span dir="ltr"><b className="sr-red">SL {num(t.stop)}</b><b className="sr-green">TP {num(t.target)}</b></span>
           </button>)}</div>}
@@ -77,7 +76,7 @@ export function SRPage(){
     </div>
     <section className="tl-panel sr-levels">
       <header><h2>ستاپ‌های آزمایشی · 1H</h2><span>باز و در انتظار · ۳۰ خروج اخیر</span></header>
-      <p className="sr-foot">ورود فرضی در قیمت بسته‌شدن کندل تأیید · هدف ستاپ‌های جدید نزدیک‌ترین ناحیهٔ مقابل با حداقل ۱R · نتیجه بدون هزینه و لغزش</p>
+      <p className="sr-foot">ورود فرضی در قیمت بسته‌شدن کندل تأیید · هدف ۲R · نتیجه بدون هزینه و لغزش</p>
       {!report?.paper?.length ? <p className="sr-foot">در انتظار واکنش به نواحی ثبت‌شده</p> :
       <div className="tl-scroll sr-scroll"><table><thead><tr>{["نماد","وضعیت","ستاپ","جهت","ناحیه","برخورد قبلی","ورود","استاپ","هدف","ورود / انقضا","نتیجه"].map(h=><th key={h}>{h}</th>)}</tr></thead>
       <tbody>{report.paper.map((p,i)=>{

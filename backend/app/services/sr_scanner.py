@@ -150,7 +150,7 @@ def scan(client):
     save(report)
     for m in markets:
         s=m["symbol"]
-        for tf in ("4h", "1h", "1d"):
+        for tf in FRAMES:
             try:
                 bars=history(client,s,tf,now)
                 closed=bars[-1][0]+FRAMES[tf][0]
@@ -159,9 +159,7 @@ def scan(client):
                 results[s][tf]={"candles":bars,"zones":zones,"last_closed":closed}
                 if tf=="1h":
                     try:
-                        higher=results[s].get("4h",{})
-                        context=higher.get("zones",[]) if higher.get("last_closed",closed+1)<=closed else []
-                        paper[s]=sr_paper.update(paper.get(s,{}),bars,zones,context)
+                        paper[s]=sr_paper.update(paper.get(s,{}),bars,zones)
                         paper[s].pop("error",None)
                     except Exception as exc:
                         paper.setdefault(s,{})["error"]=str(exc)[:160]
