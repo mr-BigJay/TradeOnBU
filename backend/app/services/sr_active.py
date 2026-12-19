@@ -1,8 +1,8 @@
-"""V1.9 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V1.9.2 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.9"
+VERSION="1.9.2"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 
@@ -232,6 +232,21 @@ def is_flip(bars,z,origins):
     return False
 
 
+def widen_band(z, frame):
+    """Expand toward price only after the pivot and departure have qualified."""
+    caps = {"1h": .011, "4h": .020}
+    if frame not in caps:
+        return z
+    low, high = z["low"], z["high"]
+    width = high - low
+    support = z["sign"] == 1
+    outer = low if support else high
+    # Leave invalidation at the original extreme. Limit quiet and volatile tails.
+    desired = max(2 * width, .85 * z["atr"])
+    span = max(width, min(desired, 3.2 * width, caps[frame] * outer))
+    return dict(z, high=low+span) if support else dict(z, low=high-span)
+
+
 def detect_active(bars,frame="1h"):
     if len(bars)<90:
         raise ValueError("Insufficient closed candles")
@@ -249,6 +264,7 @@ def detect_active(bars,frame="1h"):
                 z["bos"]=z["bos"] or old["bos"]
             by_origin[(z["sign"],z["origin"])]=z
         origins=sorted(by_origin.values(),key=lambda z:z["origin"])
+    origins = [widen_band(z, frame) for z in origins]
     candidates=[]
     for z in origins:
         s,lo,hi=z["sign"],z["low"],z["high"]
