@@ -110,3 +110,31 @@ class ZoneBoundaryTests(unittest.TestCase):
             zones=detect_active(bars,"4h")
         self.assertEqual(len(zones),1)
         self.assertEqual(zones[0]["distance"],0)
+
+
+class WiderBandTests(unittest.TestCase):
+    def test_support_example_and_cap(self):
+        from app.services.sr_active import widen_band
+        original = dict(sign=1, low=.045288, high=.04544, atr=.00058, origin=12)
+        z = widen_band(original, "1h")
+        self.assertEqual(z["low"], original["low"])
+        self.assertAlmostEqual(z["high"], .0457744)
+        self.assertEqual(z["origin"], 12)
+        self.assertEqual(original["high"], .04544)
+        capped = widen_band(dict(original, high=.04573, atr=.003), "1h")
+        self.assertAlmostEqual(capped["high"], original["low"]*1.011)
+
+    def test_resistance_example_and_daily(self):
+        from app.services.sr_active import widen_band
+        original = dict(sign=-1, low=.05060046, high=.05111106, atr=.0014)
+        z = widen_band(original, "4h")
+        self.assertAlmostEqual(z["low"], .0500888388)
+        self.assertEqual(z["high"], original["high"])
+        self.assertEqual(widen_band(original, "1d"), original)
+
+    def test_wider_bounds_used_in_detection(self):
+        bars = wave()
+        src = next(z for z in origin_candidates(bars,"4h") if z["sign"]==-1 and z["origin"] in (50,51))
+        band = next(z for z in detect_active(bars,"4h") if z["first"]==bars[src["origin"]][0])
+        self.assertLess(band["low"],src["low"])
+        self.assertEqual(band["high"],src["high"])
