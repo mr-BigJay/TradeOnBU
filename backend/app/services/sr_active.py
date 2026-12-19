@@ -1,8 +1,8 @@
-"""V1.9.2 active supply/demand zones; closed candles, symmetric roles, no orders."""
+"""V1.9.3 active supply/demand zones; closed candles, symmetric roles, no orders."""
 from math import isfinite
 from statistics import median
 
-VERSION="1.9.2"
+VERSION="1.9.3"
 HORIZON={"1h":10,"4h":8,"1d":6}
 
 
@@ -142,15 +142,19 @@ def external_origins(bars):
     return output
 
 
-def broken(bars,start,stop,sign,distal,atr):
+def break_index(bars,start,stop,sign,distal,atr):
     """Same close-based break for invalidation and role reversal."""
     outside=0
     for i in range(start,stop):
         beyond=-sign*(bars[i][4]-distal)
         outside=outside+1 if beyond>0 else 0
         if outside>=2 or beyond>.35*atr:
-            return True
-    return False
+            return i
+    return None
+
+
+def broken(bars,start,stop,sign,distal,atr):
+    return break_index(bars,start,stop,sign,distal,atr) is not None
 
 
 def lifecycle(bars,z):
@@ -247,7 +251,54 @@ def widen_band(z, frame):
     return dict(z, high=low+span) if support else dict(z, low=high-span)
 
 
-def detect_active(bars,frame="1h"):
+def flip_zone(bars,z,i,score):
+    """Reuse the original band only after a confirmed close-based break."""
+    s,lo,hi,atr=-z["sign"],z["low"],z["high"],z["atr"]
+    edge=lo if s==1 else hi
+    near=hi if s==1 else lo
+    if broken(bars,i+1,len(bars),s,edge,atr) or s*(bars[-1][4]-edge)<0:
+        return None
+    tests=[]
+    clear=2
+    confirmed=None
+    for j in range(i+1,len(bars)):
+        b=bars[j]
+        if b[2]>=lo and b[3]<=hi:
+            if clear>=2:
+                tests.append(j)
+            clear=0
+        else:
+            clear+=1
+        if tests and confirmed is None:
+            if s*(b[4]-near)>=.8*atr:
+                confirmed=b[0]
+            elif j-tests[-1]>=4:
+                return None
+    if len(tests)>=3:
+        return None
+    price=bars[-1][4]
+    times=[bars[z["origin"]][0]]+[bars[j][0] for j in tests]
+    return dict(kind="support" if s==1 else "resistance",low=lo,high=hi,
+                center=(lo+hi)/2,score=score,flip=True,flip_watch=True,
+                broken_at=bars[i][0],confirmed_at=confirmed,
+                state="Confirmed" if confirmed is not None else "Pending",
+                first=times[0],last=times[-1],touch_times=times,touches=len(times),
+                retests=len(tests),distance=round(100*max(lo-price,price-hi,0)/price,3))
+
+
+def append_flips(active,flips):
+    result=list(active)
+    for kind in ("support","resistance"):
+        for z in sorted((f for f in flips if f["kind"]==kind),
+                        key=lambda f:(f["distance"],-f["broken_at"],-f["score"])):
+            if any(v["low"]<=z["high"] and z["low"]<=v["high"] for v in result):
+                continue
+            result.append(z)
+            break
+    return result
+
+
+def detect_active(bars,frame="1h",*,include_flips=False):
     if len(bars)<90:
         raise ValueError("Insufficient closed candles")
     price=bars[-1][4]
@@ -266,17 +317,25 @@ def detect_active(bars,frame="1h"):
         origins=sorted(by_origin.values(),key=lambda z:z["origin"])
     origins = [widen_band(z, frame) for z in origins]
     candidates=[]
+    flips=[]
     for z in origins:
         s,lo,hi=z["sign"],z["low"],z["high"]
         center=(lo+hi)/2
-        if s*(price-(lo if s==1 else hi))<0:
+        edge=lo if s==1 else hi
+        i=None
+        if include_flips and frame in ("1h","4h"):
+            i=break_index(bars,z["origin"]+1,len(bars),s,edge,z["atr"])
+        if i is not None:
+            if i<=z["confirmed"] or bars[-1][0]-bars[i][0]>30*86400000:
+                continue
+        elif s*(price-edge)<0:
             continue
-        life=lifecycle(bars,z)
+        life=lifecycle(bars[:i] if i is not None else bars,z)
         if life["state"] in ("Invalidated","Consumed","Weak"):
             continue
         retests=life["retests"]
         flip=is_flip(bars,z,origins)
-        age=len(bars)-1-z["origin"]
+        age=(i if i is not None else len(bars))-1-z["origin"]
         freshness=max(0,20-5*len(retests)-5*life["deep"]-min(8,age/120))
         quality=5 if not retests else min(5,2.5*median(r["reaction"] for r in retests))
         # Major swing evidence substitutes for short-horizon BOS only when
@@ -286,6 +345,11 @@ def detect_active(bars,frame="1h"):
                     min(15,15*z["efficiency"])+(10 if z["structural"] else 5)+quality)
         score=min(92,score)
         if score<58:
+            continue
+        if i is not None:
+            zone=flip_zone(bars,z,i,score)
+            if zone:
+                flips.append(zone)
             continue
         distance=0 if lo<=price<=hi else min(abs(price-lo),abs(price-hi))/price*100
         times=[bars[z["origin"]][0]]+[bars[r["first"]][0] for r in retests]
@@ -298,7 +362,8 @@ def detect_active(bars,frame="1h"):
                if frame=="1h" else {}),
             state=life["state"],retests=len(retests),max_penetration=round(max((r["depth"] for r in retests),default=0),3),
             bos=z["bos"],displacement_atr=round(z["displacement"],2),confirmed_at=bars[z["confirmed"]][0]))
-    return select_zones(candidates,price,atr,frame,bars[-1][0])
+    active=select_zones(candidates,price,atr,frame,bars[-1][0])
+    return append_flips(active,flips) if flips else active
 
 
 def select_hourly(chosen,price,atr,now=None):

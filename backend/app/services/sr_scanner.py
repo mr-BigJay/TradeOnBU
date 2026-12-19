@@ -5,12 +5,13 @@ import os
 import time
 from pathlib import Path
 import httpx
-from app.services.sr_structure import detect
-from app.services.sr_active import VERSION
+from functools import partial
+from app.services.sr_active import VERSION, detect_active
 from app.services import sr_paper
 from app.domain.candles import Candle
 from app.domain.candle_quality import acceptable_prices, price_shape
 
+detect=partial(detect_active,include_flips=True)
 BOOK=Path(os.getenv("DATA_DIR","data"))/"sr-live"/"snapshot.json"
 BASE="https://fapi.bitunix.com/api/v1/futures/market/"
 FRAMES={"1h":(3600000,2160),"4h":(14400000,720),"1d":(86400000,365)}
@@ -159,7 +160,7 @@ def scan(client):
                 results[s][tf]={"candles":bars,"zones":zones,"last_closed":closed}
                 if tf=="1h":
                     try:
-                        paper[s]=sr_paper.update(paper.get(s,{}),bars,zones)
+                        paper[s]=sr_paper.update(paper.get(s,{}),bars,[z for z in zones if not z.get("flip_watch")])
                         paper[s].pop("error",None)
                     except Exception as exc:
                         paper.setdefault(s,{})["error"]=str(exc)[:160]
