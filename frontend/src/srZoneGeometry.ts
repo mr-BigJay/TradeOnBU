@@ -1,8 +1,11 @@
 // Use only historical pivot timestamps already confirmed by the scanner.
 type Bar=readonly [number,number,number,number,number];
-type AnchorZone={first:number;touch_times:readonly number[];low:number;high:number};
+type AnchorZone={flip_watch?:boolean;first:number;touch_times:readonly number[];low:number;high:number};
 
 export function zoneOrigin(bars:readonly Bar[],zone:AnchorZone):number|null{
+  // For a role reversal first is the original pivot, even if a wick
+  // extends outside the band. Never substitute a later retest.
+  if(zone.flip_watch)return bars.some(b=>b[0]===zone.first)?zone.first:null;
   const times=new Set([zone.first,...zone.touch_times]);
   // The detector uses both swing highs and swing lows, including role flips.
   // An origin is an actual recorded pivot within the zone, not a random
@@ -36,4 +39,13 @@ export function visiblePriceBounds(bars:readonly Bar[],range:{from:number;to:num
 }
 export function hourlyZoneVisible(zone:{low:number;high:number;display_scope?:string},bounds:{low:number;high:number}|null,showContext=false){
   return (showContext||zone.display_scope!=="context")&&!!bounds&&zone.high>=bounds.low&&zone.low<=bounds.high;
+}
+
+export function flipSegment(origin:number,breakX:number,kind:"support"|"resistance"){
+  return {
+    split:Math.max(0,breakX),
+    original:kind==="support"?"R":"S",
+    showOrigin:origin>=0,
+    showBreak:breakX>=0,
+  };
 }

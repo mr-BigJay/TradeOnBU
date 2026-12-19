@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { zoneOrigin, zoneSpan } from "./srZoneGeometry";
+import { flipSegment, zoneOrigin, zoneSpan } from "./srZoneGeometry";
 
 const bars=[
   [1000,105,110,100,106],
@@ -26,4 +26,14 @@ describe("S&R zone origin and clipping",()=>{
     expect(zoneSpan(650,700,600,8)).toBeNull();
     expect(zoneSpan(80,null,600,8)).toBeNull();
   });
+});
+
+it("anchors a flip to the source even with a long wick, never a retest",()=>{
+  const zone={first:1000,low:102,high:103,touch_times:[1000,2000],flip_watch:true};
+  expect(zoneOrigin(bars,zone)).toBe(1000);
+  expect(zoneOrigin(bars.slice(1),zone)).toBeNull();
+});
+it("marks both directions and clips offscreen pivots and breaks",()=>{
+  expect(flipSegment(10,55,"resistance")).toEqual({original:"S",split:55,showOrigin:true,showBreak:true});
+  expect(flipSegment(-50,-10,"support")).toEqual({original:"R",split:0,showOrigin:false,showBreak:false});
 });
